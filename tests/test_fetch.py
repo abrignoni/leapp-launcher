@@ -117,6 +117,8 @@ class GetTest(unittest.TestCase):
         self.assertEqual(github.asked, ["/repos/abrignoni/iLEAPP/releases/latest"])
         with FakeGitHub(GOOD, code=403) as github, self.assertRaisesRegex(fetch.GetError, "limiting"):
             fetch.latest_version(ILEAPP, github.url)
+        with FakeGitHub(GOOD, code=404) as github, self.assertRaises(fetch.NoRelease):
+            fetch.latest_version(ILEAPP, github.url)
         with self.assertRaisesRegex(fetch.GetError, "could not be reached"):
             fetch.latest_version(ILEAPP, "http://127.0.0.1:9")
 

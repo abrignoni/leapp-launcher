@@ -39,6 +39,10 @@ class GetError(Exception):
     """ A download that did not end in an installed tool, in words for the person. """
 
 
+class NoRelease(GetError):
+    """ The repository has no release. """
+
+
 def secure():
     """ How a server proves who it is. Windows has its own list of authorities; a packaged Mac app
     finds none, so it brings certifi's. """
@@ -162,7 +166,7 @@ def latest_version(tool, api=API):
         with _open(f"{api}/repos/{tool.repo}/releases/latest") as answer:
             return str(json.load(answer)["tag_name"]).removeprefix("v")
     except urllib.error.HTTPError as error:
-        raise GetError(_refusal(error)) from error
+        raise (NoRelease if error.code == 404 else GetError)(_refusal(error)) from error
     except (OSError, http.client.HTTPException) as error:
         raise GetError("GitHub could not be reached. Check the connection.") from error
     except (ValueError, KeyError, TypeError) as error:

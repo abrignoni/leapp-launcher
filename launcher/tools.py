@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from launcher import NAME
+
 
 @dataclass(frozen=True)
 class Tool:
@@ -35,6 +37,17 @@ TOOLS = (
     Tool("gleapp", "GLEAPP", "Images and video", "#FD9B41", 244, ("org.leapp.gleapp.app",)),
 )
 BY_ID = {tool.id: tool for tool in TOOLS}
+
+
+@dataclass(frozen=True)
+class Itself:
+    """ This launcher, for the check for updates. """
+    name: str = NAME
+    repo: str = "abrignoni/leapp-launcher"
+    release_page: str = "https://github.com/abrignoni/leapp-launcher/releases/latest"
+
+
+ITSELF = Itself()
 
 LAVA_BUNDLE_ID = "org.leapp.lava.app"
 LAVA_PAGE = "https://github.com/leapps-org/LAVA-releases/releases/latest"

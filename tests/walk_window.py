@@ -22,15 +22,15 @@ os.environ["LEAPP_LAUNCHER_HOME"] = HOME.name
 
 from PIL import ImageGrab  # noqa: E402 pylint: disable=wrong-import-position
 
-from launcher import fetch, programs, store  # noqa: E402 pylint: disable=wrong-import-position
+from launcher import VERSION, fetch, programs, store  # noqa: E402 pylint: disable=wrong-import-position
 from launcher.programs import Found  # noqa: E402 pylint: disable=wrong-import-position
-from launcher.tools import TOOLS  # noqa: E402 pylint: disable=wrong-import-position
+from launcher.tools import ITSELF, TOOLS  # noqa: E402 pylint: disable=wrong-import-position
 from launcher.window import Launcher  # noqa: E402 pylint: disable=wrong-import-position
 from tests.fake_github import FakeGitHub, make_zip  # noqa: E402 pylint: disable=wrong-import-position
 
 ROOT = Path(HOME.name)
 PICTURES = Path(sys.argv[1]) if len(sys.argv) > 1 else None
-OPENED, PAGES, LAVA, SIZES = [], [], [], {}
+OPENED, PAGES, LAVA, OWN, SIZES = [], [], [], [], {}
 
 
 class Process:
@@ -50,7 +50,11 @@ def start(program, *files, platform):
 
 
 def newest(tool):
-    """ The latest release of each tool. """
+    """ The latest release of each tool. The launcher has none at first. """
+    if tool is ITSELF:
+        if not OWN:
+            raise fetch.NoRelease("GitHub answered with error 404.")
+        return OWN[-1]
     return "9999.1.0" if tool.id in ("ileapp", "aleapp", "gleapp") else "2026.5.0"
 
 
@@ -228,6 +232,7 @@ def walk():
         control(app, "updates").command()
         assert "updates" in keys(app) and app.checking
         wait(app, lambda: not app.checking, "the check")
+        assert "newer" not in keys(app)  # no release of the launcher is not a problem to report
         assert sorted(app.updates) == ["aleapp", "gleapp", "ileapp"], app.updates
         assert app.status == "Newer: iLEAPP 9999.1.0, ALEAPP 9999.1.0, GLEAPP 9999.1.0."
         picture(app, "5a-updates")
@@ -238,6 +243,16 @@ def walk():
         wait(app, lambda: not app.checking, "the second check")
         assert app.status == ("Newer: iLEAPP 9999.1.0, GLEAPP 9999.1.0. "
                               "Version here not known, latest is: ALEAPP 9999.1.0."), app.status
+        OWN.append("9999.0.0")
+        control(app, "updates").command()
+        wait(app, lambda: not app.checking, "the third check")
+        picture(app, "5c-newer-launcher")
+        control(app, "newer").command()
+        assert PAGES[-1] == ITSELF.release_page
+        OWN.append(VERSION)
+        control(app, "updates").command()
+        wait(app, lambda: not app.checking, "the fourth check")
+        assert "newer" not in keys(app)
         control(app, "update-ileapp").command()
         assert "Close iLEAPP first" in app.status and not app.getting
         start.last.code = 0
