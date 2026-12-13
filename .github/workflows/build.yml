@@ -1,0 +1,55 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: windows-x64, os: windows-latest}
+          - {name: windows-arm64, os: windows-11-arm}
+          - {name: macos-arm64, os: macos-latest}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -r requirements.txt pyinstaller==6.22.3
+      - name: Unit tests
+        run: python -m unittest discover -s tests -t .
+      - name: Walk through the window
+        if: runner.os == 'Windows'
+        run: |
+          mkdir walk
+          python -m tests.walk_window walk
+      - name: Build and check the program
+        run: python packaging/build.py
+      - name: Pack the Mac app
+        if: runner.os == 'macOS'
+        run: ditto -c -k --keepParent "dist/LEAPP Launcher.app" dist/LEAPP-Launcher-macos.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: LEAPP-Launcher-${{ matrix.name }}
+          path: |
+            dist/*.exe
+            dist/*.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always() && runner.os == 'Windows'
+        with:
+          name: walk-${{ matrix.name }}
+          path: walk/
