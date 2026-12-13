@@ -6,12 +6,16 @@ from launcher import NAME, VERSION
 
 
 def selfcheck():
-    """ Open the window's parts without showing it, and fail if a picture is missing. """
+    """ Open the window's parts without showing it, and fail if a picture or a licence is missing. """
+    from pathlib import Path  # pylint: disable=import-outside-toplevel
     import tkinter  # pylint: disable=import-outside-toplevel
 
     from launcher.fetch import secure  # pylint: disable=import-outside-toplevel
     from launcher.tools import TOOLS  # pylint: disable=import-outside-toplevel
     from launcher.widgets import picture  # pylint: disable=import-outside-toplevel
+    packed = getattr(sys, "_MEIPASS", None)
+    if packed and not (Path(packed) / "LICENSES" / "INDEX.md").is_file():
+        sys.exit("The licences are missing.")
     secure()
     root = tkinter.Tk()
     root.withdraw()

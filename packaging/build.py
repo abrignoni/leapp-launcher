@@ -1,12 +1,17 @@
 """
-Build the launcher with PyInstaller for the system this runs on, then check the result.
+Build the launcher for the system this runs on.
 
-    python packaging/build.py      Windows: dist/LEAPP-Launcher.exe    macOS: dist/LEAPP Launcher.app
+    python packaging/build.py            the program, checked: dist/LEAPP-Launcher.exe or dist/LEAPP Launcher.app
+    python packaging/build.py check      check it again, as after signing it
+    python packaging/build.py package    the download, in release/
 """
 
+import platform
+import plistlib
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 from PIL import Image
@@ -14,43 +19,72 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from launcher import NAME  # noqa: E402 pylint: disable=wrong-import-position
+from launcher import NAME, VERSION  # noqa: E402 pylint: disable=wrong-import-position
 
-IMAGES = ROOT / "launcher" / "images"
-WORK, DIST = ROOT / "build", ROOT / "dist"
+MAC = sys.platform == "darwin"
+PROGRAM = NAME if MAC else NAME.replace(" ", "-")
+NUMBERS = tuple(int(part) for part in VERSION.split("."))
+WORK, DIST, RELEASE = ROOT / "build", ROOT / "dist", ROOT / "release"
+ICON = WORK / ("icon.icns" if MAC else "icon.ico")
+LICENCES = WORK / "LICENSES"
+MADE = DIST / (f"{PROGRAM}.app" if MAC else f"{PROGRAM}.exe")
 
 
 def icon():
     """ The LEAPPs logo on a square, as the system's kind of icon. """
-    logo = Image.open(IMAGES / "leapps.png").convert("RGBA")
+    logo = Image.open(ROOT / "launcher" / "images" / "leapps.png").convert("RGBA")
     logo.thumbnail((480, 480))
     square = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
     square.alpha_composite(logo, ((512 - logo.width) // 2, (512 - logo.height) // 2))
-    target = WORK / ("icon.icns" if sys.platform == "darwin" else "icon.ico")
-    square.save(target)
-    return target
+    square.save(ICON)
 
 
-def main():
-    """ Build and check. """
+def build():
+    """ Make the program, then check it. """
     WORK.mkdir(exist_ok=True)
-    mac = sys.platform == "darwin"
-    name = NAME if mac else NAME.replace(" ", "-")
-    made = DIST / (f"{name}.app" if mac else f"{name}.exe")
-    if made.is_dir():
-        shutil.rmtree(made)
-    made.unlink(missing_ok=True)
-    command = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed",
-               "--onedir" if mac else "--onefile", "--name", name, "--icon", str(icon()),
-               "--add-data", f"{IMAGES}:launcher/images", "--distpath", str(DIST),
-               "--workpath", str(WORK), "--specpath", str(WORK)]
-    if mac:
-        command += ["--osx-bundle-identifier", "org.leapps.launcher"]
-    subprocess.run([*command, str(ROOT / "launch.py")], check=True, cwd=ROOT)
-    program = made / "Contents" / "MacOS" / name if mac else made
+    if MADE.is_dir():
+        shutil.rmtree(MADE)
+    MADE.unlink(missing_ok=True)
+    icon()
+    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--distpath", str(DIST),
+                    "--workpath", str(WORK), str(ROOT / "packaging" / "launcher.spec")], check=True, cwd=ROOT)
+    check()
+
+
+def check():
+    """ The program starts, has its pictures and licences, and states its version. """
+    program = MADE / "Contents" / "MacOS" / PROGRAM if MAC else MADE
     subprocess.run([str(program), "--selfcheck"], check=True, timeout=120)
-    print(f"Built and checked: {made}")
+    if MAC:
+        stated = plistlib.loads((MADE / "Contents" / "Info.plist").read_bytes())["CFBundleShortVersionString"]
+    else:
+        from PyInstaller.utils.win32 import versioninfo  # pylint: disable=import-outside-toplevel
+        numbers = versioninfo.read_version_info_from_executable(str(MADE)).ffi
+        stated = ".".join(map(str, (numbers.fileVersionMS >> 16, numbers.fileVersionMS & 0xFFFF,
+                                    numbers.fileVersionLS >> 16)))
+    if stated != VERSION:
+        raise SystemExit(f"The program says it is {stated}, not {VERSION}.")
+    print(f"Checked: {MADE} {VERSION}")
+
+
+def package():
+    """ The file people download. """
+    RELEASE.mkdir(exist_ok=True)
+    arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+    stem = f"LEAPP-Launcher-{VERSION}-{'macos' if MAC else 'windows'}-{arch}"
+    if MAC:
+        made = RELEASE / f"{stem}.dmg"
+        made.unlink(missing_ok=True)
+        subprocess.run([sys.executable, "-m", "dmgbuild", "-s", str(ROOT / "packaging" / "dmg_settings.py"),
+                        "-D", f"app={MADE}", "-D", f"icon={ICON}", NAME, str(made)], check=True)
+    else:
+        made = RELEASE / f"{stem}-portable.zip"
+        with zipfile.ZipFile(made, "w", zipfile.ZIP_DEFLATED) as bundle:
+            bundle.write(MADE, MADE.name)
+            for text in sorted(LICENCES.iterdir()):
+                bundle.write(text, f"LICENSES/{text.name}")
+    print(f"Packed: {made}")
 
 
 if __name__ == "__main__":
-    main()
+    {"check": check, "package": package}.get("".join(sys.argv[1:]), build)()

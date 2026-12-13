@@ -12,8 +12,8 @@ from tkinter import filedialog, messagebox
 
 from PIL import ImageTk
 
-from launcher import NAME, fetch, programs, store
-from launcher.tools import BY_ID, LAVA_PAGE, TOOLS
+from launcher import NAME, VERSION, fetch, programs, store
+from launcher.tools import BY_ID, ITSELF, LAVA_PAGE, TOOLS
 from launcher.widgets import INK, Button, ReportRow, Tile, picture, rounded, sans
 
 DARK = {"bg": "#0E0F13", "card": "#191A1E", "line": "#6E6D70", "ink": "#F7F2EA",
@@ -42,7 +42,7 @@ class Launcher(tk.Tk):
         super().__init__()
         self.platform = platform
         self.find, self.start, self.get, self.browse = find, start, get, browse
-        self.latest, self.checking, self.updates = latest, False, {}
+        self.latest, self.checking, self.updates, self.newer = latest, False, {}, ""
         self.can_get = platform == "win32"
         self.found, self.reports, self.unreachable, self.history = {}, [], 0, False
         self.getting, self.failed, self.running, self.started = {}, {}, {}, {}
@@ -240,7 +240,8 @@ class Launcher(tk.Tk):
         self.draw()
 
     def check_updates(self):
-        """ Ask GitHub for the latest version of each tool that is here. Only on a click. """
+        """ Ask GitHub for the latest version of each tool that is here, and of this launcher. Only
+        on a click. """
         if self.checking:
             return
         self.checking = True
@@ -248,20 +249,28 @@ class Launcher(tk.Tk):
         self.say("Checking for updates.")
 
         def work():
-            latest, problems = {}, []
+            latest, problems, launcher = {}, [], ""
             for tool in tools:
                 try:
                     latest[tool.id] = self.latest(tool)
                 except fetch.GetError as error:
                     problems.append((tool.name, str(error)))
-            self.inbox.put(("checked", "", (latest, problems)))
+            try:
+                launcher = self.latest(ITSELF)
+            except fetch.NoRelease:
+                pass
+            except fetch.GetError as error:
+                problems.append((NAME, str(error)))
+            self.inbox.put(("checked", "", (latest, problems, launcher)))
 
         threading.Thread(target=work, daemon=True).start()
         self.draw()
 
     def _checked(self, answer):
-        latest, problems = answer
+        latest, problems, launcher = answer
         self.checking = False
+        if launcher:
+            self.newer = launcher if programs.order(launcher) > programs.order(VERSION) else ""
         for key, version in latest.items():
             self.updates.pop(key, None)
             here = self.found.get(key)
@@ -277,7 +286,13 @@ class Launcher(tk.Tk):
             self.say(" ".join(f"{words}: {', '.join(names)}." for words, names in (
                 ("Newer", newer), ("Version here not known, latest is", unknown)) if names))
         else:
-            self.say("Every LEAPP here is the latest release.")
+            self.say("Every LEAPP here is the latest release." if latest else
+                     f"{NAME} {self.newer} is out." if self.newer else "The launcher is the latest release.")
+
+    def open_own_page(self):
+        """ The page to get a newer launcher from. It does not replace itself. """
+        self.browse(ITSELF.release_page)
+        self.say(f"The {NAME} release page opened in your browser.")
 
     def update_tool(self, key):
         """ Replace a tool with its latest release, unless it is in use. """
@@ -396,6 +411,10 @@ class Launcher(tk.Tk):
         settings = Button(self.body, "settings", "Back" if self.settings_open else "Settings",
                           self.toggle_settings, c, c["bg"], width=90)
         settings.place(x=wide - EDGE - settings.w, y=20)
+        if self.newer:
+            newer = Button(self.body, "newer", f"Get {NAME} {self.newer}", self.open_own_page, c, c["bg"],
+                           "strong")
+            newer.place(x=wide - EDGE - settings.w - GAP - newer.w, y=20)
         if self.settings_open:
             self._draw_settings(wide)
         elif self.scanned:
@@ -403,7 +422,7 @@ class Launcher(tk.Tk):
             self._draw_reports(wide - SIDE - EDGE, high)
         self.status_label = self._text(self.body, self.status or self._at_rest(), 14, c["soft"])
         link = None
-        if self.found.keys() & BY_ID.keys() and not self.settings_open:
+        if self.scanned and not self.settings_open:
             link = Button(self.body, "updates", "Checking" if self.checking else "Check for updates",
                           None if self.checking else self.check_updates, c, c["bg"], "link",
                           height=32)

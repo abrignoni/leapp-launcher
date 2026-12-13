@@ -1,8 +1,13 @@
-name: Build and test
+name: Build, test and release
+
+# Every push and pull request builds and tests each download. A tag v + VERSION does the same, signs the
+# Mac files and makes a draft release. "Run workflow" builds them, signed when the MACOS_* secrets are
+# set, without a release.
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -13,7 +18,7 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -21,6 +26,13 @@ jobs:
           - {name: windows-x64, os: windows-latest}
           - {name: windows-arm64, os: windows-11-arm}
           - {name: macos-arm64, os: macos-latest}
+          - {name: macos-x64, os: macos-15-intel}
+    env:
+      TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+      SIGN: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && secrets.MACOS_CERT_P12 != '' && 'yes' || '' }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
         with:
@@ -28,7 +40,16 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - run: python -m pip install -r requirements.txt pyinstaller==6.22.3
+      - name: Check the tag, and that a Mac release can be signed
+        if: env.TAG != ''
+        run: |
+          VERSION="$(python -c 'import launcher; print(launcher.VERSION)')"
+          [ "$TAG" = "v$VERSION" ] || { echo "::error::tag $TAG does not match version $VERSION"; exit 1; }
+          if [ "$RUNNER_OS" = macOS ] && [ "$SIGN" != yes ]; then
+            echo "::error::MACOS_CERT_P12 is not set; a released Mac build must be signed and notarized"
+            exit 1
+          fi
+      - run: python -m pip install -r requirements.txt -r packaging/requirements-build.txt
       - name: Unit tests
         run: python -m unittest discover -s tests -t .
       - name: Walk through the window
@@ -38,18 +59,110 @@ jobs:
           python -m tests.walk_window walk
       - name: Build and check the program
         run: python packaging/build.py
-      - name: Pack the Mac app
-        if: runner.os == 'macOS'
-        run: ditto -c -k --keepParent "dist/LEAPP Launcher.app" dist/LEAPP-Launcher-macos.zip
+
+      - name: Mac, import the certificate
+        if: runner.os == 'macOS' && env.SIGN == 'yes'
+        env:
+          P12: ${{ secrets.MACOS_CERT_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          PW="$(openssl rand -base64 24)"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$PW" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$PW" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PW" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+      - name: Mac, sign the app and check it again
+        if: runner.os == 'macOS' && env.SIGN == 'yes'
+        env:
+          ID: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          TEAM: ${{ secrets.MACOS_TEAM_ID }}
+        run: |
+          APP="dist/LEAPP Launcher.app"
+          find "$APP/Contents" -type f ! -path "$APP/Contents/MacOS/*" -print0 |
+            while IFS= read -r -d '' f; do
+              if file -b "$f" | grep -q 'Mach-O'; then
+                codesign --force --timestamp --options runtime --sign "$ID" "$f"
+              fi
+            done
+          codesign --force --timestamp --options runtime --entitlements packaging/entitlements.plist --sign "$ID" "$APP"
+          codesign --verify --strict --deep --verbose=2 "$APP"
+          codesign -dv "$APP" 2>&1 | grep -qF "TeamIdentifier=$TEAM" ||
+            { echo "::error::the app is not signed by the expected team"; exit 1; }
+          python packaging/build.py check
+
+      - name: Pack the download
+        run: python packaging/build.py package
+
+      - name: Mac, sign, notarize and staple the disk image
+        if: runner.os == 'macOS' && env.SIGN == 'yes'
+        env:
+          ID: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        run: |
+          DMG="$(ls release/*.dmg)"
+          codesign --force --timestamp --sign "$ID" "$DMG"
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/notary.p8"
+          LOGIN=(--key "$RUNNER_TEMP/notary.p8" --key-id "$KEY_ID" --issuer "$ISSUER")
+          xcrun notarytool submit "$DMG" "${LOGIN[@]}" --wait --output-format json | tee notary.json
+          if [ "$(python -c 'import json; print(json.load(open("notary.json"))["status"])')" != Accepted ]; then
+            xcrun notarytool log "$(python -c 'import json; print(json.load(open("notary.json"))["id"])')" "${LOGIN[@]}"
+            echo "::error::Apple did not notarize the disk image"
+            exit 1
+          fi
+          for try in 1 2 3; do  # Apple's ticket can take a minute to appear
+            xcrun stapler staple "$DMG" && break
+            sleep 60
+          done
+          xcrun stapler validate "$DMG"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
+      - name: Mac, remove the signing keys
+        if: always() && runner.os == 'macOS'
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/cert.p12"
+
       - uses: actions/upload-artifact@v7
         with:
-          name: LEAPP-Launcher-${{ matrix.name }}
-          path: |
-            dist/*.exe
-            dist/*.zip
+          name: download-${{ matrix.name }}
+          path: release/*
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         if: always() && runner.os == 'Windows'
         with:
           name: walk-${{ matrix.name }}
           path: walk/
+
+  release:
+    name: draft release
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          path: release
+          pattern: download-*
+          merge-multiple: true
+      - name: Checksums and draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release
+          [ "$(ls | wc -l)" -eq 4 ] || { echo "::error::expected four downloads"; ls; exit 1; }
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "LEAPP Launcher ${GITHUB_REF_NAME#v}" --notes-file ../.github/release-notes.md *

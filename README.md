@@ -1,7 +1,29 @@
 # LEAPP Launcher
 
 One window that opens the LEAPPs: iLEAPP, ALEAPP, RLEAPP, VLEAPP, DLEAPP and GLEAPP. Each one stays
-its own program with its own releases. The launcher changes nothing in them.
+its own program with its own releases. The launcher opens, gets and updates them.
+
+## Download
+
+From the [latest release](https://github.com/abrignoni/leapp-launcher/releases/latest):
+
+| Computer | File |
+|---|---|
+| Windows 10 or 11, 64-bit Intel or AMD | `-windows-x64-portable.zip` |
+| Windows 11 on ARM | `-windows-arm64-portable.zip` |
+| Mac, Apple silicon | `-macos-arm64.dmg` |
+| Mac, Intel | `-macos-x64.dmg` |
+
+**Windows.** Unzip it anywhere and start `LEAPP-Launcher.exe`. There is nothing to install. It is not
+signed, so Windows may warn about an unknown publisher the first time. Choose Run, or More info and then
+Run anyway.
+It unpacks itself to the temporary folder each time it starts, so it does not run where a policy forbids
+programs there.
+
+**Mac.** Open the disk image and drag the launcher to Applications.
+
+`SHA256SUMS.txt` in the release has the checksum of every file. The LEAPPs do not need the launcher: each
+is still on its own release page.
 
 ## What it does
 
@@ -11,8 +33,8 @@ its own program with its own releases. The launcher changes nothing in them.
   it against the SHA-256 GitHub publishes for the file, and puts it in the LEAPPs folder. A file that
   does not match is deleted. On a Mac, Get opens the release page in the browser.
 - **Update a tool.** Check for updates asks GitHub for the latest version of the LEAPPs on this
-  computer. A tile with a newer release gets an Update button, which works like Get. Only the tool's own
-  files are replaced: anything else in its folder stays.
+  computer and of the launcher. A tile with a newer release gets an Update button, which works like Get.
+  Only the tool's own files are replaced: anything else in its folder stays.
 - **Recent reports.** Lists reports the LEAPPs recorded and opens them in LAVA. This is the history the
   LEAPPs already share. It is off until someone turns it on, and turning it on also makes the LEAPPs
   remember recent file and folder paths on that computer.
@@ -30,7 +52,8 @@ The LEAPPs folder starts as `LEAPPs` in the user's home folder. Settings changes
 
 - It does not parse anything, and it does not pass evidence to a LEAPP. Choose the evidence in the
   LEAPP's own window.
-- It does not check LAVA or itself for updates.
+- It does not check LAVA for updates.
+- It does not replace itself. When a newer launcher is out, its button opens the release page.
 - It does not remove an older copy someone put in another folder. It uses the newest copy it finds.
 - GLEAPP 2026.5.9 and earlier do not record their reports in the shared history, so those are not in the
   list.
@@ -42,7 +65,7 @@ for that release.
 
 ## Run from source
 
-Python 3.12 with Tk.
+Python 3.12 or 3.13 with Tk 8.6.
 
     python -m pip install -r requirements.txt
     python launch.py
@@ -51,12 +74,21 @@ Python 3.12 with Tk.
 
     python -m unittest discover -s tests -t .
     python -m tests.walk_window
-    python -m pip install pyinstaller==6.22.3
+    python -m pip install -r packaging/requirements-build.txt
     python packaging/build.py
+    python packaging/build.py package
 
 The tests use a stand-in for GitHub and a private settings folder, so they add no downloads to the real
-counts and do not touch the history on the computer.
+counts and do not touch the history on the computer. Build in a clean virtual environment: the build stops
+if a package the launcher does not use would ship in it.
+
+## Release
+
+Set `VERSION` in `launcher/__init__.py`, then push the tag `v` + that version. GitHub builds every file and
+makes a draft release, which a person checks and publishes. A tag stops if the Mac build cannot be signed
+and notarized.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Every download has a `LICENSES` folder with the licenses of the other code in
+it; on a Mac it is inside the app.
