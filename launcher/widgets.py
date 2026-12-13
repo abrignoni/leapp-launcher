@@ -123,8 +123,8 @@ class Tile(Control):
 
     def draw(self):
         super().draw()
-        fill = blend(self.tool.color, "#FFFFFF", 0.18) if self.over else self.tool.color
-        self.show(rounded(self.w, self.h, 14, fill))
+        # The icons carry the tile's colour behind them, so the pointer adds a line and leaves it.
+        self.show(rounded(self.w, self.h, 14, self.tool.color, "#FFFFFF" if self.over else None, 3))
         if self.focused():
             self.show(rounded(self.w, self.h, 11, None, INK, 3, inset=3))
         icon = max(32, min(68, self.h - 72))
