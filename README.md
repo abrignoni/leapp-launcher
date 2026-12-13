@@ -15,7 +15,8 @@ From the [latest release](https://github.com/abrignoni/leapp-launcher/releases/l
 | Mac, Intel | `-macos-x64.dmg` |
 
 **Windows.** Unzip it anywhere and start `LEAPP-Launcher.exe`. There is nothing to install. It is not
-signed, so Windows may say "Windows protected your PC" the first time. Choose More info, then Run anyway.
+signed, so Windows may warn about an unknown publisher the first time. Choose Run, or More info and then
+Run anyway.
 It unpacks itself to the temporary folder each time it starts, so it does not run where a policy forbids
 programs there.
 

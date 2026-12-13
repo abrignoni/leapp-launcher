@@ -88,8 +88,11 @@ def collect(tables, root, out, title):
         lines.append(f"- {dist.metadata['Name']} {dist.version}: {licence.splitlines()[0]} ({', '.join(saved)}). "
                      f"Source: https://pypi.org/project/{name}/{dist.version}/#files")
     shutil.copyfile(_python_text(), out / "Python.txt")
-    shutil.copyfile(root / "LICENSES" / "Tcl-Tk.txt", out / "Tcl-Tk.txt")
-    lines += [f"- Python {platform.python_version()} (Python.txt)", "- Tcl/Tk, which draws the window (Tcl-Tk.txt)",
+    # A Mac's Python leaves the second of these out of its LICENSE.txt, and none has the first.
+    for text in ("Tcl-Tk.txt", "Python-included-software.txt"):
+        shutil.copyfile(root / "LICENSES" / text, out / text)
+    lines += [f"- Python {platform.python_version()} (Python.txt)",
+              "- Software inside Python, such as OpenSSL (Python-included-software.txt)", "- Tcl/Tk, which draws the window (Tcl-Tk.txt)",
               "", "PyInstaller packed the program. Its license has an exception for the part it puts in a program.",
               ""]
     (out / "INDEX.md").write_text("\n".join(lines), encoding="utf-8")
