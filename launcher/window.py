@@ -20,7 +20,7 @@ DARK = {"bg": "#0E0F13", "card": "#191A1E", "line": "#6E6D70", "ink": "#F7F2EA",
         "soft": "#A7A29B", "accent": "#4DA6DB", "link": "#6DB8E6"}
 LIGHT = {"bg": "#F3F4F6", "card": "#FFFFFF", "line": "#7F8CA0", "ink": "#101720",
          "soft": "#55637A", "accent": "#0B629A", "link": "#0B629A"}
-SIZE, SMALLEST = (1000, 720), (880, 640)
+SIZE, SMALLEST = (1000, 720), (960, 640)
 EDGE, GAP, SIDE = 24, 12, 300  # the margin, the space between tiles, the width of the reports
 TOP, BOTTOM = 82, 56  # the room for the header and for the status line
 SETTLE = 2  # seconds in which a second click on a tool is the same click
@@ -52,8 +52,9 @@ class Launcher(tk.Tk):
         self.drawn_size = None
 
         self.title(NAME)
-        self.window_icon = picture("leapps", 64)
-        self.iconphoto(True, self.window_icon)
+        if sys.platform != "darwin":  # a Mac takes the icon from the app
+            self.window_icons = [picture("launcher", size) for size in (256, 64, 48, 32, 16)]
+            self.iconphoto(True, *self.window_icons)
         height = max(SMALLEST[1], min(SIZE[1], self.winfo_screenheight() - 110))
         x = max(0, (self.winfo_screenwidth() - SIZE[0]) // 2)
         y = max(0, (self.winfo_screenheight() - height) // 3)
@@ -407,7 +408,8 @@ class Launcher(tk.Tk):
         self.bars, self.kept = {}, []
         self._title_bar()
 
-        self._image(self.body, "leapps", 48).place(x=EDGE, y=18)
+        self._image(self.body, "launcher", 48).place(x=EDGE, y=18)
+        self._text(self.body, NAME, 22, c["ink"], "bold").place(x=EDGE + 48 + GAP, y=42, anchor="w")
         settings = Button(self.body, "settings", "Back" if self.settings_open else "Settings",
                           self.toggle_settings, c, c["bg"], width=90)
         settings.place(x=wide - EDGE - settings.w, y=20)
