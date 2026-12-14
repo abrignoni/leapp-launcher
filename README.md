@@ -89,6 +89,8 @@ if a package the launcher does not use would ship in it.
 
 ## Release
 
+Versions are numbered like the LEAPPs': year, feature release, fix.
+
 Set `VERSION` in `launcher/__init__.py`, then push the tag `v` + that version. GitHub builds every file and
 makes a draft release, which a person checks and publishes. A tag stops if the Mac build cannot be signed
 and notarized.
