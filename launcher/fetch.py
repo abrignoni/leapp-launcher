@@ -1,5 +1,5 @@
 """
-Get: download one LEAPP's Windows release from GitHub, check it, and put it in the tools folder.
+Get: download one LEAPP's release from GitHub, check it, and put it in the tools folder.
 
 Nothing here runs until the person asks for a tool. The file is checked against the SHA-256 that
 GitHub publishes for it in the release's own description. SHA256SUMS.txt is not downloaded: GitHub
@@ -13,6 +13,7 @@ import os
 import platform
 import shutil
 import ssl
+import subprocess
 import sys
 import tempfile
 import time
@@ -21,7 +22,7 @@ import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from launcher.programs import NOTE
+from launcher.programs import NOTE, clean_environment, find_mac
 
 API = "https://api.github.com"
 HEADERS = {"User-Agent": "LEAPP-Launcher", "Accept": "application/vnd.github+json"}
@@ -58,15 +59,16 @@ def _open(url):
                                   context=secure())
 
 
-def pick(release, arm):
-    """ The Windows portable zip of a release. On ARM the x64 one when there is no other, which
-    Windows 11 on ARM runs. """
+def pick(release, arm, platform_name):
+    """ The portable zip of a release for Windows, the disk image for a Mac. On ARM the x64 one when
+    there is no other, which Windows 11 on ARM and Rosetta run. """
+    end = {"win32": "-windows-{}-portable.zip", "darwin": "-macos-{}.dmg"}.get(platform_name)
     assets = {str(asset.get("name", "")).lower(): asset for asset in release.get("assets", [])}
     for kind in (("arm64", "x64") if arm else ("x64",)):
         for name, asset in assets.items():
-            if name.endswith(f"-windows-{kind}-portable.zip"):
+            if end and name.endswith(end.format(kind)):
                 return asset
-    raise GetError("Its latest release has no Windows download.")
+    raise GetError("Its latest release has no download for this computer.")
 
 
 def expected_hash(asset):
@@ -105,6 +107,48 @@ def _unpack(archive, target, tool):
         raise GetError(f"The download does not hold {tool.name}. It was deleted.")
 
 
+def _run(*command):
+    """ Run one of macOS's own programs and tell whether it worked. """
+    return subprocess.run(command, env=clean_environment(), stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                          check=False).returncode == 0
+
+
+def _accepted(app):
+    """ Whether macOS would let this app run. It only asks by itself about a file that a browser
+    marked as downloaded, and this one carries no such mark. """
+    return _run("/usr/sbin/spctl", "--assess", "--type", "execute", str(app))
+
+
+def _unpack_mac(image, target, tool):
+    """ Copy the app out of the disk image to target. """
+    disk = image.parent / "disk"
+    disk.mkdir()
+    if not _run("/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen",
+                "-mountpoint", str(disk), str(image)):
+        raise GetError("The download is not a readable disk image. It was deleted.")
+    try:
+        app = find_mac([disk]).get(tool.id)
+        if not app:
+            raise GetError(f"The download does not hold {tool.name}. It was deleted.")
+        if not _run("/usr/bin/ditto", str(app.path), str(target)):
+            raise GetError("The app could not be copied out of the download. Is the disk full?")
+    finally:
+        if not _run("/usr/bin/hdiutil", "detach", str(disk)):  # something is still looking at it
+            _run("/usr/bin/hdiutil", "detach", "-force", str(disk))
+    if not _accepted(target):
+        raise GetError("macOS does not accept the app in the download. It was deleted.")
+
+
+def _refuse_open(app):
+    """ Stop when a program inside this app is running: a Mac would let it be replaced. """
+    listed = subprocess.run(["/bin/ps", "-axo", "comm="], stdin=subprocess.DEVNULL, check=False,
+                            capture_output=True).stdout.decode("utf-8", "replace")
+    inside = (f"{app}/", f"{app.resolve()}/")
+    if any(line.startswith(inside) for line in listed.splitlines()):
+        raise GetError("The app is open. Close it and try again.")
+
+
 def _move(source, target):
     """ Move a file or a folder. On Windows a scanner can hold a new file for a moment. """
     for tries_left in (4, 3, 2, 1, 0):
@@ -117,10 +161,10 @@ def _move(source, target):
             time.sleep(0.5)
 
 
-def _place(new, home):
+def _place(new, home, beside):
     """ Put the new copy's files in the tool's folder. Anything else there, such as a report saved
-    in it, stays. The files replaced are kept until every new one is in place. """
-    old = Path(tempfile.mkdtemp(prefix=WORK, dir=home.parent)) / "old"
+    in it, stays. The files replaced are kept in the folder beside until every new one is in place. """
+    old = Path(tempfile.mkdtemp(prefix=WORK, dir=beside)) / "old"
     old.mkdir()
     home.mkdir(exist_ok=True)
     aside, placed = [], []
@@ -143,7 +187,7 @@ def _place(new, home):
         shutil.rmtree(old.parent, ignore_errors=True)
         if not any(home.iterdir()):
             home.rmdir()
-        raise GetError("The copy already there is in use. Close it and try again."
+        raise GetError("The copy already there is in use, or this account may not replace it."
                        if isinstance(error, PermissionError) else
                        "The new copy could not be put in place.") from error
     try:
@@ -173,16 +217,21 @@ def latest_version(tool, api=API):
         raise GetError("GitHub's answer could not be read.") from error
 
 
-def get(tool, folder, stop, progress, api=API, arm=None):
+def get(tool, folder, stop, progress, api=API, arm=None, platform_name=sys.platform, here=None):
     """ Download, check and install one tool. Returns the version installed.
-    stop is a threading.Event. Raises Cancelled or GetError, and then leaves nothing behind. """
-    folder = Path(folder)
+    stop is a threading.Event. here is the copy already on this computer: a Mac app is replaced where
+    it is, not in the folder. Raises Cancelled or GetError, and then leaves nothing behind. """
+    mac = platform_name == "darwin"
+    app = (here or Path(folder) / f"{tool.name}.app") if mac else None
+    folder = app.parent if mac else Path(folder)
     arm = platform.machine().lower() in ("arm64", "aarch64") if arm is None else arm
     work = None
     try:
+        if mac:
+            _refuse_open(app)
         with _open(f"{api}/repos/{tool.repo}/releases/latest") as answer:
             release = json.load(answer)
-        asset = pick(release, arm)
+        asset = pick(release, arm, platform_name)
         wanted = expected_hash(asset)
         if api == API and not asset["browser_download_url"].startswith("https://github.com/"):
             raise GetError("The release points to a site that is not GitHub. Nothing was downloaded.")
@@ -190,25 +239,31 @@ def get(tool, folder, stop, progress, api=API, arm=None):
             raise Cancelled
         folder.mkdir(parents=True, exist_ok=True)
         work = Path(tempfile.mkdtemp(prefix=WORK, dir=folder))
-        archive, new = work / "download.zip", work / "new"
+        archive, new = work / "download", work / "new"
         if _download(asset, archive, stop, progress) != wanted:
             raise GetError("The download did not match its published checksum, so it was deleted.")
         new.mkdir()
-        _unpack(archive, new, tool)
         version = str(release.get("tag_name", "")).removeprefix("v")
-        (new / NOTE).write_text(json.dumps(
-            {"tool": tool.name, "version": version, "file": asset["name"], "sha256": wanted},
-            indent=2), encoding="utf-8")
+        if mac:
+            _unpack_mac(archive, new / app.name, tool)  # the app itself states its version
+        else:
+            _unpack(archive, new, tool)
+            (new / NOTE).write_text(json.dumps(
+                {"tool": tool.name, "version": version, "file": asset["name"], "sha256": wanted},
+                indent=2), encoding="utf-8")
         if stop.is_set():
             raise Cancelled
-        _place(new, folder / tool.name)
+        if mac:  # it may have been opened during the download
+            _refuse_open(app)
+        _place(new, folder if mac else folder / tool.name, folder)
         return version
     except urllib.error.HTTPError as error:
         raise GetError(_refusal(error)) from error
     except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as error:
         raise GetError("GitHub could not be reached. Check the connection.") from error
     except PermissionError as error:
-        raise GetError("This folder cannot be written to. Choose another in Settings.") from error
+        raise GetError("This account may not replace the copy already there." if mac and here else
+                       "This folder cannot be written to. Choose another in Settings.") from error
     except zipfile.BadZipFile as error:
         raise GetError("The download is not a readable zip. It was deleted.") from error
     except (OSError, ValueError, KeyError) as error:

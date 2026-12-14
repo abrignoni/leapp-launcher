@@ -76,7 +76,12 @@ def put(key, value):
 def tools_folder():
     """ Where Get saves, and where copied tools are looked for. """
     chosen = get("folder")
-    return Path(chosen) if isinstance(chosen, str) and chosen else Path.home() / "LEAPPs"
+    if isinstance(chosen, str) and chosen:
+        return Path(chosen)
+    if sys.platform == "darwin":  # a standard account cannot write to the shared one
+        shared = Path("/Applications")
+        return shared if os.access(shared, os.W_OK) else Path.home() / "Applications"
+    return Path.home() / "LEAPPs"
 
 
 def history_on():
