@@ -140,8 +140,8 @@ def walk():
             FakeGitHub(b"x", digest="wrong") as wrong:
         server = {"url": slow.url}
 
-        def get(*args):
-            return fetch.get(*args, api=server["url"], arm=False)
+        def get(*args, **more):
+            return fetch.get(*args, api=server["url"], arm=False, **more)
 
         app = Launcher("win32", find, start, get, PAGES.append, newest)
         app.attributes("-topmost", True)

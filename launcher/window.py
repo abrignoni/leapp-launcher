@@ -43,7 +43,6 @@ class Launcher(tk.Tk):
         self.platform = platform
         self.find, self.start, self.get, self.browse = find, start, get, browse
         self.latest, self.checking, self.updates, self.newer = latest, False, {}, ""
-        self.can_get = platform == "win32"
         self.found, self.reports, self.unreachable, self.history = {}, [], 0, False
         self.getting, self.failed, self.running, self.started = {}, {}, {}, {}
         self.settings_open, self.status, self.scanned = False, "", False
@@ -210,15 +209,11 @@ class Launcher(tk.Tk):
             self.say("The LAVA release page opened in your browser.")
 
     def get_tool(self, key):
-        """ Download a tool, or show where to. """
+        """ Download a tool. """
         tool = BY_ID[key]
-        if not self.can_get:
-            self.browse(tool.release_page)
-            self.say(f"The {tool.name} release page opened in your browser.")
-            return
         if key in self.getting:
             return
-        stop = threading.Event()
+        stop, here = threading.Event(), self.found.get(key)
         self.failed.pop(key, None)
         self.getting[key] = {"stop": stop, "done": 0, "total": 0}
         self.say(f"Updating {tool.name}." if key in self.found else "")
@@ -227,7 +222,8 @@ class Launcher(tk.Tk):
             version = problem = None
             try:
                 version = self.get(tool, store.tools_folder(), stop,
-                                   lambda *amount: self.inbox.put(("progress", key, amount)))
+                                   lambda *amount: self.inbox.put(("progress", key, amount)),
+                                   platform_name=self.platform, here=here and here.path)
             except fetch.Cancelled:
                 pass
             except fetch.GetError as error:
@@ -297,7 +293,7 @@ class Launcher(tk.Tk):
 
     def update_tool(self, key):
         """ Replace a tool with its latest release, unless it is in use. """
-        if self.can_get and key in self.running:
+        if key in self.running:
             self.say(f"Close {BY_ID[key].name} first, then click Update.")
             return
         self.get_tool(key)
@@ -381,8 +377,7 @@ class Launcher(tk.Tk):
             return ""
         if not missing:
             return "All six LEAPPs are ready."
-        return ("This window goes online only when you click Get or Check for updates." if self.can_get else
-                "Get opens a tool's release page in your browser. Put the app in Applications.")
+        return "This window goes online only when you click Get or Check for updates."
 
     def _resized(self, event):
         if event.widget is self and (event.width, event.height) != self.drawn_size:
@@ -569,7 +564,7 @@ class Launcher(tk.Tk):
             self._show_progress(tool.id)
         elif tool.id in self.failed:
             detail.configure(text="Download failed")
-        elif self.can_get:
+        elif self.platform == "win32":
             detail.configure(text=f"{tool.name}, ~{tool.megabytes} MB")
         else:
             detail.configure(text=tool.name)
@@ -637,8 +632,8 @@ class Launcher(tk.Tk):
     def _draw_settings(self, wide):
         c = self.colors
         self._text(self.body, "Settings", 25, c["ink"], "bold").place(x=EDGE, y=TOP)
-        saved = ("Get saves here, and copies you put here are found." if self.can_get else
-                 "Looked in as well as Applications.")
+        saved = ("Get saves here. Copies here and in Applications are found." if self.platform == "darwin"
+                 else "Get saves here, and copies you put here are found.")
         rows = (
             ("Appearance", "Light" if self.light else "Dark",
              "Use dark" if self.light else "Use light", self.toggle_light),

@@ -2,6 +2,8 @@
 
 import os
 import plistlib
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -27,7 +29,8 @@ class GetTest(unittest.TestCase):
 
     def run_get(self, server, stop=None, progress=lambda *_: None, arm=False):
         """ Get iLEAPP from the stand-in. """
-        return fetch.get(ILEAPP, self.folder, stop or threading.Event(), progress, server.url, arm)
+        return fetch.get(ILEAPP, self.folder, stop or threading.Event(), progress, server.url, arm,
+                         "win32")
 
     def refused(self, words, body=GOOD, **server):
         """ The download fails with these words and leaves nothing. """
@@ -53,7 +56,7 @@ class GetTest(unittest.TestCase):
     def test_gleapp_capital_name(self):
         with FakeGitHub(make_zip(["GLEAPP.exe"]), "GLEAPP-9.1.0-windows-x64-portable.zip") as github:
             fetch.get(BY_ID["gleapp"], self.folder, threading.Event(), lambda *_: None, github.url,
-                      True)
+                      True, "win32")
         self.assertIn("gleapp", programs.find(self.folder, "win32"))
 
     def test_wrong_hash(self):
@@ -71,7 +74,7 @@ class GetTest(unittest.TestCase):
     def test_other_bad_answers(self):
         self.refused("does not hold iLEAPP", make_zip(["other.exe"]))
         self.refused("not a readable zip", b"not a zip")
-        self.refused("no Windows download", name="iLEAPP-9.1.0-macos-arm64.dmg")
+        self.refused("no download for this computer", name="iLEAPP-9.1.0-macos-arm64.dmg")
         self.refused("ended before", cut=20)
         self.refused("limiting", code=403)
         self.refused("error 404", code=404)
@@ -187,8 +190,139 @@ class GetTest(unittest.TestCase):
 
     def test_picks_for_arm(self):
         both = {"assets": [{"name": f"iLEAPP-1-windows-{kind}-portable.zip"} for kind in ("x64", "arm64")]}
-        self.assertIn("arm64", fetch.pick(both, True)["name"])
-        self.assertIn("x64", fetch.pick(both, False)["name"])
+        both["assets"] += [{"name": f"iLEAPP-1-macos-{kind}.dmg"} for kind in ("x64", "arm64")]
+        for system, end in (("win32", "-portable.zip"), ("darwin", ".dmg")):
+            for arm, kind in ((True, "arm64"), (False, "x64")):
+                name = fetch.pick(both, arm, system)["name"]
+                self.assertTrue(kind in name and name.endswith(end), name)
+        with self.assertRaisesRegex(fetch.GetError, "no download for this computer"):
+            fetch.pick(both, False, "linux")
+
+
+@unittest.skipUnless(sys.platform == "darwin", "a disk image needs a Mac")
+class MacGetTest(unittest.TestCase):
+    """ Get and Update from a disk image. The apps are made here, so macOS's own verdict on them is
+    replaced, except where it is what is tested. """
+
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.home = Path(home.name)
+        self.folder = self.home / "tools"
+        self.verdict = mock.patch.object(fetch, "_accepted", return_value=True)
+        self.verdict.start()
+        self.addCleanup(mock.patch.stopall)
+
+    def tearDown(self):
+        mounted = subprocess.run(["/usr/bin/hdiutil", "info"], capture_output=True, text=True,
+                                 check=True).stdout
+        self.assertNotIn(self.home.name, mounted)
+
+    def app(self, path, version, bundle="org.leapps.iLEAPP"):
+        """ An app that holds one program, which waits. """
+        (path / "Contents" / "MacOS").mkdir(parents=True)
+        (path / "Contents" / "Info.plist").write_bytes(plistlib.dumps(
+            {"CFBundleIdentifier": bundle, "CFBundleShortVersionString": version,
+             "CFBundleExecutable": "ileapp"}))
+        (path / "Contents" / "MacOS" / "ileapp").write_bytes(Path("/bin/sleep").read_bytes())
+        (path / "Contents" / "MacOS" / "ileapp").chmod(0o755)
+        (path / "Contents" / "link").symlink_to("MacOS")
+        return path
+
+    def image(self, version, **more):
+        """ A disk image with that app, as a release has. """
+        source = Path(tempfile.mkdtemp(dir=self.home))
+        self.app(source / "iLEAPP.app", version, **more)
+        (source / "Applications").symlink_to("/Applications")
+        subprocess.run(["/usr/bin/hdiutil", "create", "-quiet", "-srcfolder", str(source), "-volname",
+                        "iLEAPP", "-fs", "HFS+", str(source) + ".dmg"], check=True)
+        return Path(str(source) + ".dmg").read_bytes()
+
+    def run_get(self, body, version="9.1.0", here=None, stop=None, **server):
+        """ Get iLEAPP from the stand-in. """
+        with FakeGitHub(body, "iLEAPP-9.1.0-macos-arm64.dmg", tag=f"v{version}", **server) as github:
+            return fetch.get(ILEAPP, self.folder, stop or threading.Event(), lambda *_: None, github.url,
+                             True, "darwin", here)
+
+    def left(self, folder=None):
+        """ What is in the tools folder. """
+        folder = folder or self.folder
+        return sorted(entry.name for entry in folder.iterdir()) if folder.exists() else []
+
+    def test_installs_updates_and_is_found(self):
+        self.assertEqual(self.run_get(self.image("9.1.0")), "9.1.0")
+        self.assertEqual(self.left(), ["iLEAPP.app"])
+        here = programs.find_mac([self.folder])["ileapp"]
+        self.assertEqual((here.path, here.version), (self.folder / "iLEAPP.app", "9.1.0"))
+        self.assertTrue((here.path / "Contents" / "link").is_symlink())
+        (self.folder / "mine").mkdir()
+        self.run_get(self.image("9.2.0"), "9.2.0", here.path)
+        self.assertEqual(self.left(), ["iLEAPP.app", "mine"])
+        self.assertEqual(programs.find_mac([self.folder])["ileapp"].version, "9.2.0")
+
+    def test_updates_a_copy_where_it_is(self):
+        here = self.app(self.home / "elsewhere" / "iLEAPP old.app", "9.0.0")
+        self.run_get(self.image("9.1.0"), here=here)
+        self.assertEqual((self.left(), self.left(here.parent)), ([], ["iLEAPP old.app"]))
+        self.assertEqual(programs.find_mac([here.parent])["ileapp"].version, "9.1.0")
+
+    def test_an_open_app_is_not_replaced(self):
+        here = self.app(self.folder / "iLEAPP.app", "9.0.0")
+        program = here / "Contents" / "MacOS" / "ileapp"
+        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(program)], check=True,
+                       capture_output=True)
+        with subprocess.Popen([str(program), "60"]) as process:
+            try:
+                with self.assertRaisesRegex(fetch.GetError, "The app is open"):
+                    self.run_get(b"not asked for", here=here)
+                body, check, calls = self.image("9.1.0"), fetch._refuse_open, []  # pylint: disable=protected-access
+
+                def opened_later(app):
+                    calls.append(app)
+                    if len(calls) > 1:
+                        check(app)
+
+                with mock.patch.object(fetch, "_refuse_open", opened_later), \
+                        self.assertRaisesRegex(fetch.GetError, "The app is open"):
+                    self.run_get(body, here=here)
+                self.assertIsNone(process.poll())
+            finally:
+                process.kill()
+        self.assertEqual(self.left(), ["iLEAPP.app"])
+        self.assertEqual(programs.find_mac([self.folder])["ileapp"].version, "9.0.0")
+
+    def test_refusals_keep_the_older_copy(self):
+        here = self.app(self.folder / "iLEAPP.app", "9.0.0")
+        good, other = self.image("9.1.0"), self.image("9.1.0", bundle="org.example.other")
+        for words, body, server in (("did not match", good, {"digest": "wrong"}),
+                                    ("not a readable disk image", b"not one" * 500, {}),
+                                    ("does not hold iLEAPP", other, {})):
+            with self.assertRaisesRegex(fetch.GetError, words):
+                self.run_get(body, here=here, **server)
+        self.verdict.stop()  # no one signed this app, and macOS says so itself
+        with self.assertRaisesRegex(fetch.GetError, "macOS does not accept"):
+            self.run_get(good, here=here)
+        self.verdict.start()
+        here.parent.chmod(0o555)
+        try:
+            with self.assertRaisesRegex(fetch.GetError, "may not replace"):
+                self.run_get(good, here=here)
+        finally:
+            here.parent.chmod(0o755)
+        self.assertEqual(self.left(), ["iLEAPP.app"])
+        self.assertEqual(programs.find_mac([self.folder])["ileapp"].version, "9.0.0")
+
+    def test_cancelled_after_the_download(self):
+        stop, body = threading.Event(), self.image("9.1.0")
+        real = fetch._unpack_mac  # pylint: disable=protected-access
+
+        def unpack(*args):
+            real(*args)
+            stop.set()
+
+        with mock.patch.object(fetch, "_unpack_mac", unpack), self.assertRaises(fetch.Cancelled):
+            self.run_get(body, stop=stop)
+        self.assertEqual(self.left(), [])
 
 
 class FindTest(unittest.TestCase):
@@ -215,7 +349,7 @@ class FindTest(unittest.TestCase):
                                                      "CFBundleShortVersionString": "2026.5.0"}))):
                 (Path(home) / f"{name}.app" / "Contents").mkdir(parents=True)
                 (Path(home) / f"{name}.app" / "Contents" / "Info.plist").write_bytes(data)
-            found = programs._find_mac([Path(home)])  # pylint: disable=protected-access
+            found = programs.find_mac([Path(home)])
         self.assertEqual({key: copy.version for key, copy in found.items()}, {"ileapp": "2026.5.0"})
 
     def test_the_program_comes_before_a_renamed_copy(self):
@@ -224,7 +358,7 @@ class FindTest(unittest.TestCase):
                 (Path(home) / f"{name}.app" / "Contents").mkdir(parents=True)
                 (Path(home) / f"{name}.app" / "Contents" / "Info.plist").write_bytes(plistlib.dumps(
                     {"CFBundleIdentifier": "org.leapp.lava.app", "CFBundleShortVersionString": version}))
-            found = programs._find_mac([Path(home)])  # pylint: disable=protected-access
+            found = programs.find_mac([Path(home)])
         self.assertEqual(found["lava"].path.name, "LAVA.app")
 
     def test_missing_folder(self):

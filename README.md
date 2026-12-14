@@ -31,12 +31,13 @@ is still on its own release page.
 
 - **Open a tool.** A colored tile opens that LEAPP in its own window. Closing the launcher does not
   stop it.
-- **Get a tool (Windows).** Downloads the latest portable release from that tool's GitHub page, checks
-  it against the SHA-256 GitHub publishes for the file, and puts it in the LEAPPs folder. A file that
-  does not match is deleted. On a Mac, Get opens the release page in the browser.
+- **Get a tool.** Downloads the latest release from that tool's GitHub page, checks it against the
+  SHA-256 GitHub publishes for the file, and puts it in the LEAPPs folder. A file that does not match is
+  deleted. On a Mac it takes the app out of the disk image and also asks macOS whether it accepts the app.
 - **Update a tool.** Check for updates asks GitHub for the latest version of the LEAPPs on this
   computer and of the launcher. A tile with a newer release gets an Update button, which works like Get.
-  Only the tool's own files are replaced: anything else in its folder stays.
+  Only the tool's own files are replaced: anything else in its folder stays. On a Mac the app is replaced
+  where it is.
 - **Recent reports.** Lists reports the LEAPPs recorded and opens them in LAVA. This is the history the
   LEAPPs already share. It is off until someone turns it on, and turning it on also makes the LEAPPs
   remember recent file and folder paths on that computer.
@@ -45,10 +46,12 @@ is still on its own release page.
 
 Only when Get, Update, Check for updates or a release page is clicked, and only to GitHub. Nothing is
 checked in the background. Checking for updates downloads no file. For a
-computer with no internet, copy the tools into the LEAPPs folder: `ileapp.exe` can be in that folder
-or in a folder directly inside it.
+computer with no internet, copy the tools into the LEAPPs folder: on Windows `ileapp.exe` can be in that
+folder or in a folder directly inside it.
 
-The LEAPPs folder starts as `LEAPPs` in the user's home folder. Settings changes it.
+On Windows the LEAPPs folder starts as `LEAPPs` in the user's home folder. On a Mac it is Applications, or
+the Applications folder in the user's home folder when the account cannot write to the shared one. Settings
+changes it. On a Mac, apps in Applications are found whichever folder is chosen.
 
 ## What it does not do
 
@@ -61,8 +64,8 @@ The LEAPPs folder starts as `LEAPPs` in the user's home folder. Settings changes
   list.
 - It does not support Linux yet.
 
-A file saved by Get does not carry the "downloaded from the internet" mark a browser adds on Windows, so
-Windows may not show its usual warning before it runs. The checksum shows the file is the one GitHub has
+A file saved by Get does not carry the "downloaded from the internet" mark a browser adds, so Windows or
+macOS may not show its usual warning before it runs. The checksum shows the file is the one GitHub has
 for that release.
 
 ## Run from source

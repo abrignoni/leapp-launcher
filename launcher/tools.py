@@ -22,11 +22,6 @@ class Tool:
         """ Its GitHub repository. """
         return f"abrignoni/{self.name}"
 
-    @property
-    def release_page(self):
-        """ Where a person can download it themselves. """
-        return f"https://github.com/{self.repo}/releases/latest"
-
 
 TOOLS = (
     Tool("ileapp", "iLEAPP", "iPhone and iPad", "#FC3E69", 67, ("org.leapps.iLEAPP",)),

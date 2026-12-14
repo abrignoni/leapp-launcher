@@ -64,7 +64,7 @@ def _find_windows(folder):
     return found
 
 
-def _find_mac(folders):
+def find_mac(folders):
     """ The apps, told apart by the identifier in each bundle, never by name. """
     wanted = {bundle: tool.id for tool in TOOLS for bundle in tool.bundle_ids}
     wanted[LAVA_BUNDLE_ID] = "lava"
@@ -105,7 +105,7 @@ def _lava_windows():
 def find(folder, platform=sys.platform):
     """ {tool id: Found} for what is on this computer, "lava" included. """
     if platform == "darwin":
-        return _find_mac([Path("/Applications"), Path.home() / "Applications", folder])
+        return find_mac([Path("/Applications"), Path.home() / "Applications", folder])
     found = _find_windows(folder)
     lava = _lava_windows()
     return {**found, "lava": lava} if lava else found
