@@ -1,8 +1,9 @@
 name: Build, test and release
 
 # Every push and pull request builds and tests each download. A tag v + VERSION does the same, signs the
-# Mac files and makes a draft release. "Run workflow" builds them, signed when the MACOS_* secrets are
-# set, without a release.
+# files and makes a draft release. "Run workflow" builds and signs them without a release.
+# A Mac build is signed when the MACOS_* secrets are set, and a tag stops without them. Windows is signed
+# with Azure Artifact Signing when the variable AZURE_SIGNING_ACCOUNT is set.
 
 on:
   push:
@@ -139,10 +140,74 @@ jobs:
           name: walk-${{ matrix.name }}
           path: walk/
 
+  # One job signs both Windows programs: Microsoft's action does not run on Windows ARM. Azure trusts this
+  # repository's "signing" environment, so no password is kept here.
+  sign-windows:
+    name: sign Windows
+    needs: build
+    if: vars.AZURE_SIGNING_ACCOUNT != '' && (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch')
+    runs-on: windows-latest
+    environment: signing
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: zips
+          pattern: download-windows-*
+          merge-multiple: true
+      - name: Take the programs out
+        run: |
+          for arch in x64 arm64; do 7z e -o"programs/$arch" zips/*-windows-$arch-portable.zip LEAPP-Launcher.exe; done
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906  # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82  # v2.0.0
+        with:
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
+          files: |
+            ${{ github.workspace }}\programs\x64\LEAPP-Launcher.exe
+            ${{ github.workspace }}\programs\arm64\LEAPP-Launcher.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: true
+      - name: Check both signatures, and that the program still starts
+        shell: pwsh
+        run: |
+          foreach ($arch in 'x64', 'arm64') {
+            $found = Get-AuthenticodeSignature "programs\$arch\LEAPP-Launcher.exe"
+            "$arch $($found.Status) $($found.SignerCertificate.Subject)"
+            # The certificate lasts three days. The timestamp keeps the signature good after that.
+            if ($found.Status -ne 'Valid' -or -not $found.TimeStamperCertificate) { throw "$arch is not signed" }
+          }
+          $run = Start-Process 'programs\x64\LEAPP-Launcher.exe' '--selfcheck' -Wait -PassThru
+          if ($run.ExitCode) { throw "it ended with $($run.ExitCode)" }
+      - name: Put them back
+        run: |
+          for arch in x64 arm64; do
+            (cd "programs/$arch" && 7z u ../../zips/*-windows-$arch-portable.zip LEAPP-Launcher.exe)
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-windows
+          path: zips/*
+          if-no-files-found: error
+
   release:
     name: draft release
-    needs: build
-    if: github.ref_type == 'tag'
+    needs: [build, sign-windows]
+    if: >-
+      always() && github.ref_type == 'tag' && needs.build.result == 'success' &&
+      (needs.sign-windows.result == 'success' || vars.AZURE_SIGNING_ACCOUNT == '')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -156,10 +221,21 @@ jobs:
           path: release
           pattern: download-*
           merge-multiple: true
+      - name: The signed Windows files take the place of the others
+        if: needs.sign-windows.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          path: release
+          name: signed-windows
       - name: Checksums and draft
         env:
           GH_TOKEN: ${{ github.token }}
+          SIGNED: ${{ needs.sign-windows.result == 'success' && 'yes' || '' }}
         run: |
+          # The notes say what is true of these files.
+          if [ "$SIGNED" = yes ]; then sed -i '/<!-- unsigned -->/d' .github/release-notes.md
+          else sed -i '/<!-- signed -->/d' .github/release-notes.md; fi
+          sed -i 's/ <!-- [a-z]* -->$//' .github/release-notes.md
           cd release
           [ "$(ls | wc -l)" -eq 4 ] || { echo "::error::expected four downloads"; ls; exit 1; }
           sha256sum * > SHA256SUMS.txt

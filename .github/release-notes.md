@@ -7,8 +7,9 @@ One window that opens the LEAPPs, gets them and updates them.
 | Mac, Apple silicon | `-macos-arm64.dmg` |
 | Mac, Intel | `-macos-x64.dmg` |
 
-**Windows.** Unzip it and start `LEAPP-Launcher.exe`. It is not signed, so Windows may warn about an
-unknown publisher the first time. Choose Run, or More info and then Run anyway.
+**Windows.** Unzip it and start `LEAPP-Launcher.exe`.
+It is not signed, so Windows may warn about an unknown publisher the first time. Choose Run, or More info and then Run anyway. <!-- unsigned -->
+It is signed by Alexis Brignoni. Windows may still warn about a new program: check the publisher, then choose Run, or More info and then Run anyway. <!-- signed -->
 
 **Mac.** Open the disk image and drag the launcher to Applications. It is signed with a Developer ID and
 notarized by Apple. On a Mac, Get and Update open the LEAPP's release page in the browser.
