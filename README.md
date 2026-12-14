@@ -1,3 +1,5 @@
+<img src="launcher/images/launcher.png" alt="" width="128">
+
 # LEAPP Launcher
 
 One window that opens the LEAPPs: iLEAPP, ALEAPP, RLEAPP, VLEAPP, DLEAPP and GLEAPP. Each one stays
@@ -14,9 +16,9 @@ From the [latest release](https://github.com/abrignoni/leapp-launcher/releases/l
 | Mac, Apple silicon | `-macos-arm64.dmg` |
 | Mac, Intel | `-macos-x64.dmg` |
 
-**Windows.** Unzip it anywhere and start `LEAPP-Launcher.exe`. There is nothing to install. It is not
-signed, so Windows may warn about an unknown publisher the first time. Choose Run, or More info and then
-Run anyway.
+**Windows.** Unzip it anywhere and start `LEAPP-Launcher.exe`. There is nothing to install. It is
+signed by Alexis Brignoni. Windows may still warn about a new program: check the publisher, then choose
+Run, or More info and then Run anyway.
 It unpacks itself to the temporary folder each time it starts, so it does not run where a policy forbids
 programs there.
 

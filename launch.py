@@ -19,7 +19,7 @@ def selfcheck():
     secure()
     root = tkinter.Tk()
     root.withdraw()
-    for name in ("leapps", "lava", *(tool.id for tool in TOOLS)):
+    for name in ("launcher", "lava", *(tool.id for tool in TOOLS)):
         picture(name, 32)
     root.destroy()
 

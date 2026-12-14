@@ -31,12 +31,11 @@ MADE = DIST / (f"{PROGRAM}.app" if MAC else f"{PROGRAM}.exe")
 
 
 def icon():
-    """ The LEAPPs logo on a square, as the system's kind of icon. """
-    logo = Image.open(ROOT / "launcher" / "images" / "leapps.png").convert("RGBA")
-    logo.thumbnail((480, 480))
-    square = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
-    square.alpha_composite(logo, ((512 - logo.width) // 2, (512 - logo.height) // 2))
-    square.save(ICON)
+    """ The launcher's logo, drawn in packaging/icon.svg, as the system's kind of icon. """
+    if MAC:  # The tile is lightly shaded: macOS's dark icon style paints a flat one black.
+        shutil.copyfile(ROOT / "packaging" / "icon.icns", ICON)
+    else:
+        Image.open(ROOT / "launcher" / "images" / "launcher.png").save(ICON)
 
 
 def build():
@@ -76,7 +75,8 @@ def package():
         made = RELEASE / f"{stem}.dmg"
         made.unlink(missing_ok=True)
         subprocess.run([sys.executable, "-m", "dmgbuild", "-s", str(ROOT / "packaging" / "dmg_settings.py"),
-                        "-D", f"app={MADE}", "-D", f"icon={ICON}", NAME, str(made)], check=True)
+                        "-D", f"app={MADE}", "-D", f"icon={ICON}",
+                        "-D", f"background={ROOT / 'packaging' / 'dmg_background.png'}", NAME, str(made)], check=True)
     else:
         made = RELEASE / f"{stem}-portable.zip"
         with zipfile.ZipFile(made, "w", zipfile.ZIP_DEFLATED) as bundle:
