@@ -13,7 +13,7 @@ from tkinter import filedialog, messagebox
 from PIL import ImageTk
 
 from launcher import NAME, VERSION, fetch, programs, store
-from launcher.tools import BY_ID, ITSELF, LAVA_PAGE, TOOLS
+from launcher.tools import BY_ID, ITSELF, LAVA, NAMED, TOOLS
 from launcher.widgets import INK, Button, ReportRow, Tile, picture, rounded, sans
 
 DARK = {"bg": "#0E0F13", "card": "#191A1E", "line": "#6E6D70", "ink": "#F7F2EA",
@@ -127,18 +127,22 @@ class Launcher(tk.Tk):
                 if key in self.getting:
                     self.getting[key].update(done=value[0], total=value[1])
                     self._show_progress(key)
+            elif kind == "installing":
+                if key in self.getting:
+                    self.getting[key]["installing"] = True
+                    redraw = True
             elif kind == "ended":
                 self.getting.pop(key, None)
                 version, problem = value
                 if version is not None:
                     self.updates.pop(key, None)
-                    self.say(f"{BY_ID[key].name} {version} matched its published checksum and "
+                    self.say(f"{NAMED[key].name} {version} matched its published checksum and "
                              "is ready.")
                 elif problem:
                     self.failed[key] = problem
-                    self.say(f"{BY_ID[key].name}: {problem}")
+                    self.say(f"{NAMED[key].name}: {problem}")
                 else:
-                    self.say(f"{BY_ID[key].name} was cancelled. Nothing was kept.")
+                    self.say(f"{NAMED[key].name} was cancelled. Nothing was kept.")
                 self.scan()
                 redraw = True
         if redraw:
@@ -155,8 +159,7 @@ class Launcher(tk.Tk):
                     continue
                 processes.remove(process)
                 if code and time.monotonic() - self.started.get(key, 0) < 10:
-                    name = "LAVA" if key == "lava" else BY_ID[key].name
-                    self.say(f"{name} closed right after it was opened (code {code}).")
+                    self.say(f"{NAMED[key].name} closed right after it was opened (code {code}).")
             if not processes:
                 del self.running[key]
                 ended = True
@@ -169,7 +172,7 @@ class Launcher(tk.Tk):
 
     def open(self, key, *files):
         """ Open a program in its own window. """
-        name = "LAVA" if key == "lava" else BY_ID[key].name
+        name = NAMED[key].name
         if key in self.getting:
             self.say(f"{name} is being updated. Wait for it to finish, or cancel it.")
             return
@@ -190,7 +193,7 @@ class Launcher(tk.Tk):
     def open_report(self, name, path):
         """ Open a finished report in LAVA. """
         if "lava" not in self.found:
-            self.say("LAVA opens reports. Get it from its release page first.")
+            self.say("LAVA opens reports. Get it first.")
             return
         if not path.is_file():
             self.say(f"{name} cannot be reached now.")
@@ -201,16 +204,15 @@ class Launcher(tk.Tk):
             self.say(f"{name} was sent to LAVA.")
 
     def open_lava(self):
-        """ Open LAVA, or the page to get it from. """
+        """ Open LAVA, or get it. """
         if "lava" in self.found:
             self.open("lava")
         else:
-            self.browse(LAVA_PAGE)
-            self.say("The LAVA release page opened in your browser.")
+            self.get_tool("lava")
 
     def get_tool(self, key):
         """ Download a tool. """
-        tool = BY_ID[key]
+        tool = NAMED[key]
         if key in self.getting:
             return
         stop, here = threading.Event(), self.found.get(key)
@@ -223,7 +225,8 @@ class Launcher(tk.Tk):
             try:
                 version = self.get(tool, store.tools_folder(), stop,
                                    lambda *amount: self.inbox.put(("progress", key, amount)),
-                                   platform_name=self.platform, here=here and here.path)
+                                   platform_name=self.platform, here=here and here.path,
+                                   installing=lambda: self.inbox.put(("installing", key, None)))
             except fetch.Cancelled:
                 pass
             except fetch.GetError as error:
@@ -242,7 +245,7 @@ class Launcher(tk.Tk):
         if self.checking:
             return
         self.checking = True
-        tools = [tool for tool in TOOLS if tool.id in self.found]
+        tools = [tool for tool in (*TOOLS, LAVA) if tool.id in self.found]
         self.say("Checking for updates.")
 
         def work():
@@ -278,12 +281,12 @@ class Launcher(tk.Tk):
             self.say(f"Not checked: {names}. {problems[0][1]}")
         elif self.updates:
             # A copy that states no version may be the latest one already: say so, not "newer".
-            newer, unknown = ([f"{BY_ID[key].name} {version}" for key, version in self.updates.items()
+            newer, unknown = ([f"{NAMED[key].name} {version}" for key, version in self.updates.items()
                                if bool(self.found[key].version) is stated] for stated in (True, False))
             self.say(" ".join(f"{words}: {', '.join(names)}." for words, names in (
                 ("Newer", newer), ("Version here not known, latest is", unknown)) if names))
         else:
-            self.say("Every LEAPP here is the latest release." if latest else
+            self.say("Everything here is the latest release." if latest else
                      f"{NAME} {self.newer} is out." if self.newer else "The launcher is the latest release.")
 
     def open_own_page(self):
@@ -294,7 +297,7 @@ class Launcher(tk.Tk):
     def update_tool(self, key):
         """ Replace a tool with its latest release, unless it is in use. """
         if key in self.running:
-            self.say(f"Close {BY_ID[key].name} first, then click Update.")
+            self.say(f"Close {NAMED[key].name} first, then click Update.")
             return
         self.get_tool(key)
 
@@ -575,8 +578,10 @@ class Launcher(tk.Tk):
             return
         detail, bar, room = self.bars[key]
         done, total = self.getting[key]["done"], self.getting[key]["total"]
-        small = key in self.found  # on a tile there is room for a word
-        if not total:
+        small = key in self.found and key != LAVA.id  # on a tile there is room for a word
+        if self.getting[key].get("installing"):
+            text = "Installing"
+        elif not total:
             text = "Starting" if small else "Asking GitHub"
         elif done >= total:
             text = "Checking" if small else "Checking the file"
@@ -599,7 +604,7 @@ class Launcher(tk.Tk):
         inside.place(x=12, y=12)
         self._image(inside, "lava", 40).place(x=6, y=6)
         self._text(inside, "Recent reports", 18, c["ink"], "bold").place(x=58, y=15)
-        room = (tall - 24 - 62 - 62) // 60
+        room = (tall - 24 - 62 - 62 - (34 if LAVA.id in self.getting else 0)) // 60  # 34: its progress
         if self.history and self.reports:
             for index, (tool_id, name, when, path) in enumerate(self.reports[:room]):
                 ReportRow(inside, f"report-{path}", BY_ID.get(tool_id), name, when, SIDE - 24,
@@ -619,10 +624,42 @@ class Launcher(tk.Tk):
                 Button(inside, "history", "Turn on recent reports",
                        lambda: self.set_history(True), c,
                        c["card"]).place(x=6, y=62 + label.winfo_reqheight() + 16)
-        there = "lava" in self.found
-        Button(inside, "lava", "Open LAVA" if there else "Get LAVA from its release page",
-               self.open_lava, c, c["card"], "strong" if there else "quiet",
-               width=SIDE - 36, height=46).place(x=6, y=tall - 24 - 52)
+        self._draw_lava(inside, tall - 24 - 52)
+
+    def _draw_lava(self, inside, y):
+        """ Open LAVA, with Update beside it when there is a newer release; or Get it. While it
+        downloads, its progress above and the button that stops it. """
+        c, job, key, wide = self.colors, self.getting.get(LAVA.id), LAVA.id, SIDE - 36
+        side = None
+        if job:
+            stopping, installing = job["stop"].is_set(), job.get("installing")
+            side = ("Installing", None) if installing else ("Stopping", None) if stopping else (
+                "Cancel", lambda: self.cancel(key))
+        elif key in self.found and key in self.updates:
+            side = ("Update", lambda: self.update_tool(key))
+        if key in self.found:
+            text, command, kind = f"Open LAVA {self.found[key].version}".strip(), self.open_lava, "strong"
+        elif side:
+            (text, command), side, kind = side, None, "quiet"
+        else:
+            text = "Retry getting LAVA" if key in self.failed else "Get LAVA"
+            command, kind = self.open_lava, "quiet"
+        extra = Button(inside, "lava-side", side[0], side[1], c, c["card"], height=46) if side else None
+        main = wide - (extra.w + 8 if extra else 0)
+        Button(inside, "lava", text, command, c, c["card"], kind, width=main, height=46).place(x=6, y=y)
+        if extra:
+            extra.place(x=6 + main + 8, y=y)
+        if job:
+            self._draw_progress(inside, key, y, wide)
+
+    def _draw_progress(self, inside, key, y, wide):
+        """ LAVA's progress, above its buttons. """
+        detail = self._text(inside, "", 14, self.colors["soft"])
+        detail.place(x=6, y=y - 34, width=wide)
+        line = tk.Canvas(inside, width=wide, height=5, bg=self.colors["line"], highlightthickness=0)
+        line.place(x=6, y=y - 12)
+        self.bars[key] = (detail, line, wide)
+        self._show_progress(key)
 
     def _card(self, canvas, wide, tall, fill=None, line=None):
         image = ImageTk.PhotoImage(rounded(wide, tall, 14, fill or self.colors["card"], line))

@@ -16,6 +16,7 @@ import time
 import tkinter as tk
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 HOME = tempfile.TemporaryDirectory()
 os.environ["LEAPP_LAUNCHER_HOME"] = HOME.name
@@ -55,12 +56,21 @@ def newest(tool):
         if not OWN:
             raise fetch.NoRelease("GitHub answered with error 404.")
         return OWN[-1]
+    if tool.id == "lava":
+        return "2026.1.4"
     return "9999.1.0" if tool.id in ("ileapp", "aleapp", "gleapp") else "2026.5.0"
 
 
 def find(folder, platform):
-    """ The real search, with LAVA when the walk says so. """
-    return {**programs.find(folder, platform), **({"lava": Found(Path("LAVA.exe"))} if LAVA else {})}
+    """ The real search, with LAVA once the walk has installed it. """
+    lava = {"lava": Found(Path("LAVA.exe"), LAVA[-1])} if LAVA else {}
+    return {**programs.find(folder, platform), **lava}
+
+
+def install(_setup, _tool):
+    """ Stand in for LAVA's installer, which takes a moment. """
+    time.sleep(0.6)
+    LAVA.append(install.version)
 
 
 def wait(app, true, what, seconds=15):
@@ -137,11 +147,17 @@ def walk():
     tools = ROOT / "tools"
     store.put("folder", str(tools))
     with FakeGitHub(make_zip(["ileapp.exe"], 9_000_000), slow=0.01, tag="v9999.1.0") as slow, \
-            FakeGitHub(b"x", digest="wrong") as wrong:
+            FakeGitHub(b"x", digest="wrong") as wrong, \
+            FakeGitHub(b"setup" * 1_000_000, "LAVA-2026.1.3-Windows_x64-Setup.exe", slow=0.02,
+                       tag="v2026.1.3") as lava, \
+            mock.patch.object(fetch, "signature", return_value=("Valid", "CN=Alexis Brignoni, C=US")), \
+            mock.patch.object(fetch, "_refuse_running_windows"), \
+            mock.patch.object(fetch, "_install", install):
         server = {"url": slow.url}
 
-        def get(*args, **more):
-            return fetch.get(*args, api=server["url"], arm=False, **more)
+        def get(tool, *args, **more):
+            return fetch.get(tool, *args, api=lava.url if tool.id == "lava" else server["url"],
+                             arm=False, **more)
 
         app = Launcher("win32", find, start, get, PAGES.append, newest)
         app.attributes("-topmost", True)
@@ -201,11 +217,19 @@ def walk():
         wait(app, lambda: sum(k.startswith("report-") for k in keys(app)) == 4, "the reports")
         first = next(k for k in keys(app) if k.startswith("report-"))
         control(app, first).command()
-        assert "Get it from its release page" in app.status
+        assert "Get it first" in app.status
+        assert control(app, "lava").text == "Get LAVA"
+        install.version = "2026.1.3"
         control(app, "lava").command()
-        assert PAGES == ["https://github.com/leapps-org/LAVA-releases/releases/latest"]
-
-        LAVA.append(1)
+        wait(app, lambda: app.getting["lava"]["done"] > 2_000_000, "LAVA's progress")
+        picture(app, "3a-lava-download")
+        wait(app, lambda: app.getting.get("lava", {}).get("installing"), "LAVA's installer")
+        assert control(app, "lava").text == "Installing" and not control(app, "lava").command
+        picture(app, "3b-lava-installing")
+        wait(app, lambda: "lava" in app.found and not app.getting, "LAVA")
+        assert "LAVA 2026.1.3 matched" in app.status, app.status
+        assert control(app, "lava").text == "Open LAVA 2026.1.3" and "lava-side" not in keys(app)
+        assert not PAGES
         for count in range(2, 7):  # every number of installed tools has to fit
             for tool in TOOLS[:count]:
                 (tools / tool.name).mkdir(exist_ok=True)
@@ -233,16 +257,28 @@ def walk():
         assert "updates" in keys(app) and app.checking
         wait(app, lambda: not app.checking, "the check")
         assert "newer" not in keys(app)  # no release of the launcher is not a problem to report
-        assert sorted(app.updates) == ["aleapp", "gleapp", "ileapp"], app.updates
-        assert app.status == "Newer: iLEAPP 9999.1.0, ALEAPP 9999.1.0, GLEAPP 9999.1.0."
+        assert sorted(app.updates) == ["aleapp", "gleapp", "ileapp", "lava"], app.updates
+        assert app.status == "Newer: iLEAPP 9999.1.0, ALEAPP 9999.1.0, GLEAPP 9999.1.0, LAVA 2026.1.4."
+        assert control(app, "lava-side").text == "Update"
         picture(app, "5a-updates")
         (tools / "ALEAPP" / programs.NOTE).unlink()  # as a copy someone put there
         app.scan()
         wait(app, lambda: not app.found["aleapp"].version, "the copy without a version")
         control(app, "updates").command()
         wait(app, lambda: not app.checking, "the second check")
-        assert app.status == ("Newer: iLEAPP 9999.1.0, GLEAPP 9999.1.0. "
+        assert app.status == ("Newer: iLEAPP 9999.1.0, GLEAPP 9999.1.0, LAVA 2026.1.4. "
                               "Version here not known, latest is: ALEAPP 9999.1.0."), app.status
+        install.version = "2026.1.4"
+        control(app, "lava-side").command()  # LAVA has the report open
+        assert "Close LAVA first" in app.status and not app.getting
+        for process in app.running["lava"]:
+            process.code = 0
+        wait(app, lambda: "lava" not in app.running, "LAVA closing")
+        control(app, "lava-side").command()
+        wait(app, lambda: app.getting.get("lava", {}).get("done"), "LAVA's update")
+        assert control(app, "lava-side").text == "Cancel"
+        wait(app, lambda: app.found["lava"].version == "2026.1.4" and not app.getting, "LAVA's update")
+        assert "lava-side" not in keys(app) and "lava" not in app.updates
         OWN.append("9999.0.0")
         control(app, "updates").command()
         wait(app, lambda: not app.checking, "the third check")

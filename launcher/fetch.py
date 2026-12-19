@@ -1,5 +1,6 @@
 """
-Get: download one LEAPP's release from GitHub, check it, and put it in the tools folder.
+Get: download one LEAPP's release from GitHub, check it, and put it in the tools folder. LAVA comes the
+same way, except on Windows: there its installer is checked and run.
 
 Nothing here runs until the person asks for a tool. The file is checked against the SHA-256 that
 GitHub publishes for it in the release's own description. SHA256SUMS.txt is not downloaded: GitHub
@@ -11,6 +12,7 @@ import http.client
 import json
 import os
 import platform
+import re
 import shutil
 import ssl
 import subprocess
@@ -22,7 +24,7 @@ import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from launcher.programs import NOTE, clean_environment, find_mac
+from launcher.programs import NOTE, clean_environment, find_mac, release_dll_directory
 
 API = "https://api.github.com"
 HEADERS = {"User-Agent": "LEAPP-Launcher", "Accept": "application/vnd.github+json"}
@@ -30,6 +32,20 @@ TIMEOUT = 30
 CHUNK = 256 * 1024
 WORK = ".get-"  # the start of the name of a folder a download works in
 ABANDONED = 24 * 3600
+# The names of the downloads. LAVA names its own: LAVA-2026.1.3-macOS-Apple_Silicon.dmg,
+# LAVA-2026.1.3-Windows_x64-Setup.exe.
+FILES = {"win32": "-windows-{}-portable.zip", "darwin": "-macos-{}.dmg"}
+LAVA_FILES = {"win32": "-windows_{}-setup.exe", "darwin": "-macos-{}.dmg"}
+LAVA_KINDS = {"darwin": {"arm64": "apple_silicon", "x64": "mac_intel"}}
+# Who signs LAVA's Windows installer, through Azure Artifact Signing, from the release after
+# 2026.1.3. That release's two installers were not signed: they are known by their SHA-256, as GitHub
+# publishes it, and every other unsigned installer is refused.
+SIGNER = "Alexis Brignoni"
+UNSIGNED = frozenset((
+    "06f2f3f5c46b4f1ad78ed49f8b902f8833dfc656db0f0fdec4ae1a3670c36337",  # LAVA-2026.1.3-Windows_x64-Setup.exe
+    "672d00980155a7f1ab886abab7159fba0b8269b7ecdee9e38f46e6910c4172da",  # LAVA-2026.1.3-Windows_arm64-Setup.exe
+))
+SYSTEM32 = Path(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32")
 
 
 class Cancelled(Exception):
@@ -59,14 +75,16 @@ def _open(url):
                                   context=secure())
 
 
-def pick(release, arm, platform_name):
-    """ The portable zip of a release for Windows, the disk image for a Mac. On ARM the x64 one when
-    there is no other, which Windows 11 on ARM and Rosetta run. """
-    end = {"win32": "-windows-{}-portable.zip", "darwin": "-macos-{}.dmg"}.get(platform_name)
+def pick(release, arm, platform_name, tool_id=""):
+    """ The portable zip of a release for Windows, the disk image for a Mac, and LAVA's installer for
+    Windows. On ARM the x64 one when there is no other, which Windows 11 on ARM and Rosetta run. """
+    lava = tool_id == "lava"
+    end = (LAVA_FILES if lava else FILES).get(platform_name)
     assets = {str(asset.get("name", "")).lower(): asset for asset in release.get("assets", [])}
     for kind in (("arm64", "x64") if arm else ("x64",)):
+        word = LAVA_KINDS.get(platform_name, {}).get(kind, kind) if lava else kind
         for name, asset in assets.items():
-            if end and name.endswith(end.format(kind)):
+            if end and name.endswith(end.format(word)):
                 return asset
     raise GetError("Its latest release has no download for this computer.")
 
@@ -138,6 +156,83 @@ def _unpack_mac(image, target, tool):
             _run("/usr/bin/hdiutil", "detach", "-force", str(disk))
     if not _accepted(target):
         raise GetError("macOS does not accept the app in the download. It was deleted.")
+
+
+def _windows(program, *arguments):
+    """ Run one of Windows' own programs with no window, and return its exit code and output. """
+    done = subprocess.run([str(SYSTEM32 / program), *arguments], env=clean_environment(),
+                          stdin=subprocess.DEVNULL, capture_output=True, check=False,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return done.returncode, done.stdout.decode("utf-8", "replace")
+
+
+def signature(file):
+    """ Windows' verdict on a file's signature, and who signed it: ("Valid", "CN=..."), or
+    ("NotSigned", ""). The path reaches PowerShell in the environment, never in the command. """
+    script = ("$s = Get-AuthenticodeSignature -LiteralPath $env:LAUNCHER_CHECK; "
+              "[string]$s.Status; [string]$s.SignerCertificate.Subject")
+    environment = {**clean_environment(), "LAUNCHER_CHECK": str(file)}
+    done = subprocess.run([str(SYSTEM32 / "WindowsPowerShell" / "v1.0" / "powershell.exe"),
+                           "-NoProfile", "-NonInteractive", "-Command", script],
+                          env=environment, stdin=subprocess.DEVNULL, capture_output=True,
+                          check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    lines = done.stdout.decode("utf-8", "replace").splitlines() + ["", ""]
+    if done.returncode:
+        raise GetError("Windows could not check the installer's signature, so it was not run.")
+    return lines[0].strip(), lines[1].strip()
+
+
+def common_name(subject):
+    """ The CN of a certificate's subject, such as "CN=Alexis Brignoni, O=Alexis Brignoni, C=US". """
+    match = re.search(r'(?:^|,)\s*CN=("(?:[^"]|"")*"|[^,]*)', subject)
+    if not match:
+        return ""
+    name = match[1].strip()
+    return name[1:-1].replace('""', '"') if name.startswith('"') else name
+
+
+def check_signer(status, subject, sha256):
+    """ Refuse an installer signed by anyone else, or with a broken signature. An unsigned one is
+    run only when it is one of the installers from before LAVA's were signed. """
+    if status == "Valid" and common_name(subject) == SIGNER:
+        return
+    if status == "Valid":
+        raise GetError(f"The installer is signed by someone other than {SIGNER}. It was deleted.")
+    if status == "NotSigned" and sha256 in UNSIGNED:
+        return
+    if status == "NotSigned":
+        raise GetError("The installer is not signed. It was deleted.")
+    raise GetError(f"Windows does not accept the installer's signature ({status or 'no answer'}). "
+                   "It was deleted.")
+
+
+def _refuse_running_windows(tool):
+    """ Stop while the program runs: its installer would close it, and anything not saved in it. """
+    code, listed = _windows("tasklist.exe", "/FI", f"IMAGENAME eq {tool.name}.exe", "/FO", "CSV", "/NH")
+    if code == 0 and f'"{tool.name.lower()}.exe"' in listed.lower():
+        raise GetError(f"{tool.name} is open. Close it and try again.")
+
+
+def _install(setup, tool):
+    """ Run the installer for this account only, with no questions, and wait for it. It is what
+    registers lava:// links and .lava files, which a copied folder would not do. """
+    release_dll_directory()
+    done = subprocess.run([str(setup), "/S", "/currentuser"], env=clean_environment(),
+                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL, check=False)
+    if done.returncode:
+        raise GetError(f"{tool.name}'s installer stopped (code {done.returncode}). It was deleted.")
+
+
+def _check_and_install(setup, tool, sha256, stop, installing):
+    """ Run LAVA's installer once its signature is accepted and LAVA is not open. sha256 is the one
+    the file was found to have. """
+    check_signer(*signature(setup), sha256)
+    if stop.is_set():
+        raise Cancelled
+    _refuse_running_windows(tool)  # it may have been opened during the download
+    installing()
+    _install(setup, tool)
 
 
 def _refuse_open(app):
@@ -217,11 +312,14 @@ def latest_version(tool, api=API):
         raise GetError("GitHub's answer could not be read.") from error
 
 
-def get(tool, folder, stop, progress, api=API, arm=None, platform_name=sys.platform, here=None):
+def get(tool, folder, stop, progress, api=API, arm=None, platform_name=sys.platform, here=None,
+        installing=lambda: None):
     """ Download, check and install one tool. Returns the version installed.
     stop is a threading.Event. here is the copy already on this computer: a Mac app is replaced where
-    it is, not in the folder. Raises Cancelled or GetError, and then leaves nothing behind. """
+    it is, not in the folder. installing() is told when LAVA's Windows installer starts, which cannot
+    be stopped. Raises Cancelled or GetError, and then leaves nothing behind. """
     mac = platform_name == "darwin"
+    setup = tool.id == "lava" and not mac
     app = (here or Path(folder) / f"{tool.name}.app") if mac else None
     folder = app.parent if mac else Path(folder)
     arm = platform.machine().lower() in ("arm64", "aarch64") if arm is None else arm
@@ -229,9 +327,11 @@ def get(tool, folder, stop, progress, api=API, arm=None, platform_name=sys.platf
     try:
         if mac:
             _refuse_open(app)
+        elif setup:
+            _refuse_running_windows(tool)
         with _open(f"{api}/repos/{tool.repo}/releases/latest") as answer:
             release = json.load(answer)
-        asset = pick(release, arm, platform_name)
+        asset = pick(release, arm, platform_name, tool.id)
         wanted = expected_hash(asset)
         if api == API and not asset["browser_download_url"].startswith("https://github.com/"):
             raise GetError("The release points to a site that is not GitHub. Nothing was downloaded.")
@@ -239,11 +339,15 @@ def get(tool, folder, stop, progress, api=API, arm=None, platform_name=sys.platf
             raise Cancelled
         folder.mkdir(parents=True, exist_ok=True)
         work = Path(tempfile.mkdtemp(prefix=WORK, dir=folder))
-        archive, new = work / "download", work / "new"
+        # Windows runs a file with no extension as a program only when it ends in .exe.
+        archive, new = work / ("setup.exe" if setup else "download"), work / "new"
         if _download(asset, archive, stop, progress) != wanted:
             raise GetError("The download did not match its published checksum, so it was deleted.")
-        new.mkdir()
         version = str(release.get("tag_name", "")).removeprefix("v")
+        if setup:
+            _check_and_install(archive, tool, wanted, stop, installing)
+            return version
+        new.mkdir()
         if mac:
             _unpack_mac(archive, new / app.name, tool)  # the app itself states its version
         else:
@@ -270,7 +374,17 @@ def get(tool, folder, stop, progress, api=API, arm=None, platform_name=sys.platf
         raise GetError(f"The download could not be saved ({type(error).__name__}).") from error
     finally:
         if work:
-            shutil.rmtree(work, ignore_errors=True)
+            _remove(work)
+
+
+def _remove(work):
+    """ Delete a working folder. On Windows a program that has just run, such as LAVA's installer,
+    stays locked for a moment after it ends (seen with LAVA 2026.1.3 on Windows 11). """
+    for tries_left in range(20, -1, -1):
+        shutil.rmtree(work, ignore_errors=True)
+        if os.name != "nt" or not tries_left or not work.exists():
+            return
+        time.sleep(0.5)
 
 
 def clear_abandoned(folder):

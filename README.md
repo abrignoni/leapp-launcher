@@ -2,8 +2,9 @@
 
 # LEAPP Launcher
 
-One window that opens the LEAPPs: iLEAPP, ALEAPP, RLEAPP, VLEAPP, DLEAPP and GLEAPP. Each one stays
-its own program with its own releases. The launcher opens, gets and updates them.
+One window that opens the LEAPPs: iLEAPP, ALEAPP, RLEAPP, VLEAPP, DLEAPP and GLEAPP, and LAVA, the
+viewer for their reports. Each one stays its own program with its own releases. The launcher opens, gets
+and updates them.
 
 ## Download
 
@@ -34,10 +35,17 @@ is still on its own release page.
 - **Get a tool.** Downloads the latest release from that tool's GitHub page, checks it against the
   SHA-256 GitHub publishes for the file, and puts it in the LEAPPs folder. A file that does not match is
   deleted. On a Mac it takes the app out of the disk image and also asks macOS whether it accepts the app.
-- **Update a tool.** Check for updates asks GitHub for the latest version of the LEAPPs on this
-  computer and of the launcher. A tile with a newer release gets an Update button, which works like Get.
+- **Update a tool.** Check for updates asks GitHub for the latest version of the LEAPPs and LAVA on
+  this computer and of the launcher. A tile with a newer release gets an Update button, which works like Get.
   Only the tool's own files are replaced: anything else in its folder stays. On a Mac the app is replaced
   where it is.
+- **LAVA.** Get LAVA and its Update button sit under Recent reports, and work like a LEAPP's, from
+  LAVA's own [release page](https://github.com/leapps-org/LAVA-releases/releases/latest). On a Mac the app
+  comes out of the disk image like a LEAPP. On Windows LAVA ships as an installer, so the launcher checks
+  the installer's signature, then runs it for the current account with no questions. The installer also
+  registers `lava://` links and `.lava` files, which a copied folder would not. An installer signed by
+  anyone other than Alexis Brignoni is refused. The two installers of LAVA 2026.1.3 were not signed: they
+  are recognised by their checksums, and every other unsigned installer is refused. Neither Get nor Update runs while LAVA is open.
 - **Recent reports.** Lists reports the LEAPPs recorded and opens them in LAVA. This is the history the
   LEAPPs already share. It is off until someone turns it on, and turning it on also makes the LEAPPs
   remember recent file and folder paths on that computer.
@@ -57,7 +65,6 @@ changes it. On a Mac, apps in Applications are found whichever folder is chosen.
 
 - It does not parse anything, and it does not pass evidence to a LEAPP. Choose the evidence in the
   LEAPP's own window.
-- It does not check LAVA for updates.
 - It does not replace itself. When a newer launcher is out, its button opens the release page.
 - It does not remove an older copy someone put in another folder. It uses the newest copy it finds.
 - GLEAPP 2026.5.9 and earlier do not record their reports in the shared history, so those are not in the
