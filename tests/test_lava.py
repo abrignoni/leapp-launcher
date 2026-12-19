@@ -1,6 +1,5 @@
 """ LAVA: its downloads, its Windows installer and its signature, and the version it records. """
 
-import hashlib
 import os
 import plistlib
 import subprocess
@@ -21,8 +20,6 @@ RELEASE = {"assets": [{"name": f"LAVA-2026.1.3-{end}"} for end in (
     "macOS-Mac_Intel.dmg", "Windows_arm64-Setup.exe", "Windows_x64-Setup.exe")] + [
         {"name": "SHA256SUMS.txt"}]}
 SETUP = b"MZ" + b"\0" * 300_000
-OLD = sorted(fetch.UNSIGNED)[0]  # an unsigned installer of 2026.1.3
-OTHER = "ab" * 32
 SIGNED = ("Valid", "CN=Alexis Brignoni, O=Alexis Brignoni, L=City, S=st, C=US")
 ICON = r"C:\Users\someone\AppData\Local\Programs\LAVA\LAVA.exe"
 
@@ -57,7 +54,7 @@ class PickTest(unittest.TestCase):
 
 
 class SignerTest(unittest.TestCase):
-    """ Only Alexis Brignoni's signature, and an unsigned installer only from before there was one. """
+    """ Only Alexis Brignoni's signature. """
 
     def test_names(self):
         for subject, name in ((SIGNED[1], "Alexis Brignoni"),
@@ -67,24 +64,19 @@ class SignerTest(unittest.TestCase):
             self.assertEqual(fetch.common_name(subject), name, subject)
 
     def test_accepted(self):
-        fetch.check_signer(*SIGNED, OTHER)
-        fetch.check_signer(*SIGNED, OLD)
-        for sha256 in fetch.UNSIGNED:
-            fetch.check_signer("NotSigned", "", sha256)
-        self.assertEqual(len(fetch.UNSIGNED), 2)
+        fetch.check_signer(*SIGNED)
 
     def test_refused(self):
-        for status, subject, sha256, words in (
-                ("Valid", "CN=Someone Else, O=Alexis Brignoni", OLD, "someone other"),
-                ("Valid", "CN=Not Alexis Brignoni", OTHER, "someone other"),
-                ("Valid", "CN=Alexis Brignoni LLC", OTHER, "someone other"),
-                ("NotSigned", "", OTHER, "not signed"),
-                ("NotSigned", "", OLD.upper(), "not signed"),
-                ("HashMismatch", SIGNED[1], OTHER, "HashMismatch"),
-                ("NotTrusted", SIGNED[1], OLD, "NotTrusted"),
-                ("", "", OLD, "no answer")):
+        for status, subject, words in (
+                ("Valid", "CN=Someone Else, O=Alexis Brignoni", "someone other"),
+                ("Valid", "CN=Not Alexis Brignoni", "someone other"),
+                ("Valid", "CN=Alexis Brignoni LLC", "someone other"),
+                ("NotSigned", "", "not signed"),
+                ("HashMismatch", SIGNED[1], "HashMismatch"),
+                ("NotTrusted", SIGNED[1], "NotTrusted"),
+                ("", "", "no answer")):
             with self.assertRaisesRegex(fetch.GetError, words):
-                fetch.check_signer(status, subject, sha256)
+                fetch.check_signer(status, subject)
 
     def test_powershell_gets_the_path_apart_from_the_command(self):
         answer = subprocess.CompletedProcess([], 0, f"{SIGNED[0]}\r\n{SIGNED[1]}\r\n".encode(), b"")
@@ -149,16 +141,12 @@ class WindowsGetTest(unittest.TestCase):
             self.run_get()
         self.assertEqual((self.ran, self.left()), ([], []))
 
-    def test_unsigned_only_when_it_is_a_known_installer(self):
+    def test_unsigned(self):
         self.signature.return_value = ("NotSigned", "")
-        for tag in ("v2026.1.4", "v2026.1.3", "v1.0.0"):  # whatever the release calls itself
+        for tag in ("v2026.1.4", "v2026.1.3"):  # 2026.1.3 was not signed, and is not run either
             with self.assertRaisesRegex(fetch.GetError, "not signed"):
                 self.run_get(tag=tag)
         self.assertEqual((self.ran, self.left()), ([], []))
-        known = fetch.UNSIGNED | {hashlib.sha256(SETUP).hexdigest()}
-        with mock.patch.object(fetch, "UNSIGNED", known):
-            self.assertEqual(self.run_get(tag="v2026.1.3"), "2026.1.3")
-        self.assertEqual(len(self.ran), 1)
 
     def test_lava_is_open(self):
         self.running.side_effect = fetch.GetError("LAVA is open. Close it and try again.")
