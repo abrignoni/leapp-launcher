@@ -1,4 +1,12 @@
-One window that opens the LEAPPs, gets them and updates them.
+One window that opens the LEAPPs and LAVA, gets them and updates them.
+
+## New
+
+- Get and Update work for LAVA too, under Recent reports, and Check for updates includes it. On a Mac LAVA
+  comes out of its disk image like a LEAPP. On Windows the launcher runs LAVA's installer for your
+  account, after checking that the file matches its published checksum and is signed by Alexis Brignoni.
+  An installer that is unsigned or signed by anyone else is refused.
+- Get and Update do not run while LAVA is open.
 
 | Computer | File |
 |---|---|
