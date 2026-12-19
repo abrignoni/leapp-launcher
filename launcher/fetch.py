@@ -24,7 +24,7 @@ import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from launcher.programs import NOTE, clean_environment, find_mac, order, release_dll_directory
+from launcher.programs import NOTE, clean_environment, find_mac, release_dll_directory
 
 API = "https://api.github.com"
 HEADERS = {"User-Agent": "LEAPP-Launcher", "Accept": "application/vnd.github+json"}
@@ -37,10 +37,14 @@ ABANDONED = 24 * 3600
 FILES = {"win32": "-windows-{}-portable.zip", "darwin": "-macos-{}.dmg"}
 LAVA_FILES = {"win32": "-windows_{}-setup.exe", "darwin": "-macos-{}.dmg"}
 LAVA_KINDS = {"darwin": {"arm64": "apple_silicon", "x64": "mac_intel"}}
-# Who signs LAVA's Windows installer, through Azure Artifact Signing, from the release after this
-# one. An unsigned installer is run only for this version and older ones.
+# Who signs LAVA's Windows installer, through Azure Artifact Signing, from the release after
+# 2026.1.3. That release's two installers were not signed: they are known by their SHA-256, as GitHub
+# publishes it, and every other unsigned installer is refused.
 SIGNER = "Alexis Brignoni"
-UNSIGNED_UNTIL = "2026.1.3"
+UNSIGNED = frozenset((
+    "06f2f3f5c46b4f1ad78ed49f8b902f8833dfc656db0f0fdec4ae1a3670c36337",  # LAVA-2026.1.3-Windows_x64-Setup.exe
+    "672d00980155a7f1ab886abab7159fba0b8269b7ecdee9e38f46e6910c4172da",  # LAVA-2026.1.3-Windows_arm64-Setup.exe
+))
 SYSTEM32 = Path(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32")
 
 
@@ -187,14 +191,14 @@ def common_name(subject):
     return name[1:-1].replace('""', '"') if name.startswith('"') else name
 
 
-def check_signer(status, subject, version):
+def check_signer(status, subject, sha256):
     """ Refuse an installer signed by anyone else, or with a broken signature. An unsigned one is
-    run only for the releases from before LAVA's installer was signed. """
+    run only when it is one of the installers from before LAVA's were signed. """
     if status == "Valid" and common_name(subject) == SIGNER:
         return
     if status == "Valid":
         raise GetError(f"The installer is signed by someone other than {SIGNER}. It was deleted.")
-    if status == "NotSigned" and order(version) <= order(UNSIGNED_UNTIL):
+    if status == "NotSigned" and sha256 in UNSIGNED:
         return
     if status == "NotSigned":
         raise GetError("The installer is not signed. It was deleted.")
@@ -220,9 +224,10 @@ def _install(setup, tool):
         raise GetError(f"{tool.name}'s installer stopped (code {done.returncode}). It was deleted.")
 
 
-def _check_and_install(setup, tool, version, stop, installing):
-    """ Run LAVA's installer once its signature is accepted and LAVA is not open. """
-    check_signer(*signature(setup), version)
+def _check_and_install(setup, tool, sha256, stop, installing):
+    """ Run LAVA's installer once its signature is accepted and LAVA is not open. sha256 is the one
+    the file was found to have. """
+    check_signer(*signature(setup), sha256)
     if stop.is_set():
         raise Cancelled
     _refuse_running_windows(tool)  # it may have been opened during the download
@@ -340,7 +345,7 @@ def get(tool, folder, stop, progress, api=API, arm=None, platform_name=sys.platf
             raise GetError("The download did not match its published checksum, so it was deleted.")
         version = str(release.get("tag_name", "")).removeprefix("v")
         if setup:
-            _check_and_install(archive, tool, version, stop, installing)
+            _check_and_install(archive, tool, wanted, stop, installing)
             return version
         new.mkdir()
         if mac:

@@ -150,7 +150,7 @@ def walk():
             FakeGitHub(b"x", digest="wrong") as wrong, \
             FakeGitHub(b"setup" * 1_000_000, "LAVA-2026.1.3-Windows_x64-Setup.exe", slow=0.02,
                        tag="v2026.1.3") as lava, \
-            mock.patch.object(fetch, "signature", return_value=("NotSigned", "")), \
+            mock.patch.object(fetch, "signature", return_value=("Valid", "CN=Alexis Brignoni, C=US")), \
             mock.patch.object(fetch, "_refuse_running_windows"), \
             mock.patch.object(fetch, "_install", install):
         server = {"url": slow.url}
