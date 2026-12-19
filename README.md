@@ -44,8 +44,8 @@ is still on its own release page.
   comes out of the disk image like a LEAPP. On Windows LAVA ships as an installer, so the launcher checks
   the installer's signature, then runs it for the current account with no questions. The installer also
   registers `lava://` links and `.lava` files, which a copied folder would not. An installer signed by
-  anyone other than Alexis Brignoni is refused. The two installers of LAVA 2026.1.3 were not signed: they
-  are recognised by their checksums, and every other unsigned installer is refused. Neither Get nor Update runs while LAVA is open.
+  anyone other than Alexis Brignoni, or not signed at all, is refused. LAVA's installers are signed from
+  2026.1.4 on. Neither Get nor Update runs while LAVA is open.
 - **Recent reports.** Lists reports the LEAPPs recorded and opens them in LAVA. This is the history the
   LEAPPs already share. It is off until someone turns it on, and turning it on also makes the LEAPPs
   remember recent file and folder paths on that computer.
