@@ -16,11 +16,12 @@ class Tool:
     color: str
     megabytes: int
     bundle_ids: tuple
+    home: str = ""  # its GitHub repository, when it is not abrignoni/<name>
 
     @property
     def repo(self):
         """ Its GitHub repository. """
-        return f"abrignoni/{self.name}"
+        return self.home or f"abrignoni/{self.name}"
 
 
 TOOLS = (
@@ -45,4 +46,8 @@ class Itself:
 ITSELF = Itself()
 
 LAVA_BUNDLE_ID = "org.leapp.lava.app"
-LAVA_PAGE = "https://github.com/leapps-org/LAVA-releases/releases/latest"
+# LAVA opens the reports. It is not one of the LEAPPs, so it is not in TOOLS. megabytes is its
+# Windows x64 installer of 2026.1.3.
+LAVA = Tool("lava", "LAVA", "Report viewer", "#0F6CA4", 124, (LAVA_BUNDLE_ID,),
+            "leapps-org/LAVA-releases")
+NAMED = {**BY_ID, LAVA.id: LAVA}

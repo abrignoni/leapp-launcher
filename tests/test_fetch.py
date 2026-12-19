@@ -326,7 +326,12 @@ class MacGetTest(unittest.TestCase):
 
 
 class FindTest(unittest.TestCase):
-    """ Copies a person put there. """
+    """ Copies a person put there. A LAVA installed on the computer running the tests is not seen. """
+
+    def setUp(self):
+        patch = mock.patch.object(programs, "_lava_windows", return_value=None)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def test_copied_tools(self):
         with tempfile.TemporaryDirectory() as home:
